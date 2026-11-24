@@ -1,0 +1,20 @@
+# Generic UGE / SGE site profile. Copy, rename for your cluster (kept
+# OUTSIDE this package), edit the _TODO_ values, and reference from
+# system.yaml as `hpc.site_file: /path/to/your_profile.yaml`.
+scheduler: uge
+queue: default
+walltime: "08:00:00"
+ngpus: 1
+ncpus: 16
+# resource requests your cluster needs, each written as '#$ -l <entry>', e.g. a GPU:
+uge_resources: []                               # _TODO_ e.g. ["gpu=1"]
+modules: []                                     # _TODO_
+# AMBER ≥ 24: AmberTools and pmemd ship as separate trees. Source both.
+amber_sh: /path/to/ambertools/amber.sh          # _TODO_
+pmemd_sh: /path/to/pmemd/amber.sh               # _TODO_ (set null if bundled)
+gromacs_bin: /path/to/gromacs/bin/gmx           # _TODO_
+conda_init: ~/miniconda3/etc/profile.d/conda.sh # _TODO_
+conda_env: mdflow                            # _TODO_
+node_select: ""
+extra_pbs_directives: []
+mpi_np_minimize: 16

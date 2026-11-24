@@ -1,0 +1,19 @@
+{{ comment | default('Heat system (NVT)') }}
+ &cntrl
+  imin=0, irest=0, ntx=1,
+  nstlim={{ nstlim }}, dt={{ dt }},
+  igb=0, ntp=0, ntb=1,
+  ntc=2, ntf=2, cut={{ cut }}, iwrap={{ 0 if nmropt else 1 }},
+  ntpr={{ ntpr }}, ntwx={{ ntwx }}, ntwr={{ ntwr }},
+  ntt=3, gamma_ln={{ gamma_ln }}, ig={{ ig }},
+  tempi={{ temp_init }}, temp0={{ temp_final }},
+  ntr=1, restraintmask='{{ restraint_mask }}', restraint_wt={{ restraint_wt }},
+  nmropt=1, ioutfm=1,
+ /
+ &wt TYPE='TEMP0', istep1=0, istep2={{ nstlim }},
+  value1={{ temp_init }}, value2={{ temp_final }}, /
+{% if nmropt %} &wt TYPE='DUMPFREQ', istep1={{ dumpfreq | default(ntwx, true) }} /
+{% endif %} &wt TYPE='END' /
+{% if nmropt %}DISANG={{ disang }}
+DUMPAVE={{ dumpave }}
+{% endif %}

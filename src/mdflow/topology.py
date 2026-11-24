@@ -1,0 +1,413 @@
+"""a_top stage: prepare AMBER parm7/rst7 from CIF/PDB.
+
+Pipeline:
+  1. CIF → PDB (gemmi)
+  2. insert_ter against original PDB (source sequence and explicit boundaries)
+  3. tleap solvate → solvated.parm7 / .rst7
+  4. parmed → solvated.gro / .top  (for gmx genion)
+  5. gmx genion to add ions at target salt concentration
+  6. gmx editconf → ionized.pdb
+  7. resname / NA / CL fixups for AMBER
+  8. insert_ter (chain boundaries from the original PDB)
+  9. tleap re-load (no solvate, just box) → final.parm7 / .rst7, checked, then
+     renamed to complex.parm7 / .rst7 / .pdb
+
+complex.parm7 therefore exists only for a topology that passed the final check;
+the pipeline skips `prepare` on its presence.
+
+Requires `tleap`, `gmx` on PATH and `parmed` python module.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List
+
+from . import pdb as pdblib
+from . import render
+from .completion import redo_cmd
+from .mdstage import begin_recompute, check_incomplete, finish_recompute
+
+
+def _evict_amber_parmed() -> None:
+    """AMBER 24 ships a `parmed` that breaks under numpy 2.x. If the user's
+    conda env provides a working parmed, evict the AMBER copy from sys.path
+    and sys.modules so our `import parmed` lands on the conda version.
+
+    Looks for paths under `$AMBERHOME` only — does nothing if AMBERHOME is
+    unset (in that case the user has not sourced amber.sh, so the AMBER
+    parmed cannot be on sys.path either), or if it is this interpreter's own
+    prefix, as with AmberTools from conda-forge, where evicting it would take
+    the environment's site-packages and standard library with it."""
+    amber = os.environ.get("AMBERHOME")
+    if not amber:
+        return
+    amber = os.path.realpath(amber)
+    def under(p: str) -> bool:
+        return p == amber or p.startswith(amber + os.sep)
+
+    if under(os.path.realpath(sys.prefix)):
+        return
+    sys.path[:] = [p for p in sys.path if not under(os.path.realpath(p or "."))]
+    for m in list(sys.modules):
+        mod = sys.modules.get(m)
+        f = getattr(mod, "__file__", None) or ""
+        if isinstance(f, str) and f and under(os.path.realpath(f)):
+            del sys.modules[m]
+
+
+def _run(cmd: List[str], cwd: Path | None = None, env: Dict[str, str] | None = None,
+         input_str: str | None = None) -> None:
+    # write progress / child stdout to STDERR so we don't corrupt the MCP
+    # JSON-RPC frame on stdout when running under the MCP server.
+    print(f"[mdflow] $ {' '.join(cmd)}", flush=True, file=sys.stderr)
+    subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env,
+                   input=input_str, text=True, check=True,
+                   stdout=sys.stderr, stderr=sys.stderr)
+
+
+_LEAP_EXIT = re.compile(r"Exiting LEaP: Errors = (\d+)")
+
+
+def _run_tleap(script: str, cwd: Path) -> None:
+    """Run tleap and fail on any LEaP error. tleap exits 0 even when it could not
+    type an atom, and then writes an empty parm7."""
+    print(f"[mdflow] $ tleap -f {script}", flush=True, file=sys.stderr)
+    proc = subprocess.run(["tleap", "-f", script], cwd=str(cwd), text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    sys.stderr.write(proc.stdout)
+    m = _LEAP_EXIT.findall(proc.stdout)
+    if proc.returncode != 0 or not m or int(m[-1]) != 0:
+        tail = "\n".join(proc.stdout.splitlines()[-15:])
+        raise RuntimeError(f"tleap -f {script} in {cwd} reported errors "
+                           f"(exit {proc.returncode}, Errors = {m[-1] if m else '?'}):\n{tail}")
+
+
+def _check_final_topology(parm: Path, rst: Path, cfg: Dict) -> Dict:
+    """Read the finished topology back and fail on what a silently skipped step
+    leaves behind: an empty file, a non-neutral system, no salt ions."""
+    if not parm.is_file() or parm.stat().st_size == 0:
+        raise RuntimeError(f"{parm} is missing or empty after the final tleap")
+    _evict_amber_parmed()
+    import parmed as pmd  # type: ignore
+    top = pmd.load_file(str(parm), str(rst))
+    charge = sum(a.charge for a in top.atoms)
+    names = [r.name for r in top.residues]
+    pos, neg = cfg["solvent"]["ion_pos"], cfg["solvent"]["ion_neg"]
+    a, b, c = top.box[:3]
+    mass = sum(at.mass for at in top.atoms)
+    summary = {
+        "atoms": len(top.atoms), "residues": len(top.residues),
+        "net_charge": round(float(charge), 4),
+        "box_A": [round(float(a), 3), round(float(b), 3), round(float(c), 3)],
+        "density_g_cm3": round(float(mass / 6.02214076e23 / (a * b * c * 1e-24)), 4),
+        pos: names.count(pos), neg: names.count(neg), "WAT": names.count("WAT"),
+    }
+    print(f"[mdflow] prepare: {summary}", flush=True, file=sys.stderr)
+    # The same neutrality bound as the equilibration gate (|q| < 1e-3).
+    if abs(charge) >= 1e-3:
+        raise RuntimeError(f"final topology is not neutral (net charge {charge:.4f}); "
+                           f"genion -neutral did not take effect, or the charges of a "
+                           f"custom residue do not sum to an integer")
+    if cfg["solvent"]["ion_concentration"] > 0 and summary[pos] + summary[neg] == 0:
+        raise RuntimeError(f"no {pos}/{neg} ions in the final topology although "
+                           f"ion_concentration = {cfg['solvent']['ion_concentration']}")
+    return summary
+
+
+def _gmx_exec() -> str:
+    """Pick the gmx binary: env override, then PATH, else error."""
+    if "GMX" in os.environ:
+        return os.environ["GMX"]
+    for cand in ("gmx", "gmx_mpi"):
+        if shutil.which(cand):
+            return cand
+    raise RuntimeError(
+        "gromacs `gmx` not on PATH; set $GMX or load the gromacs module."
+    )
+
+
+def _sed_inplace(path: Path, pairs: List[tuple]) -> None:
+    from .render import atomic_write_text
+    text = path.read_text()
+    for old, new in pairs:
+        text = text.replace(old, new)
+    atomic_write_text(path, text)
+
+
+# AMBER OPC water box uses resname/atomname triplet (WAT, O, H1, H2). Other
+# resname conventions (SOL/HOH) and ion names from gmx need normalization.
+_ION_RENAMES = {
+    "NA": ("Na+", "Na+"),  # gmx (uppercase) → AMBER
+    "Na": ("Na+", "Na+"),  # gmx (capitalized) → AMBER
+    "CL": ("Cl-", "Cl-"),
+    "Cl": ("Cl-", "Cl-"),
+}
+_WATER_RENAMES = {"SOL": "WAT", "HOH": "WAT"}
+
+
+def _normalize_ions_and_water(pdb_path: Path) -> None:
+    """Rewrite ATOM records column-aware: ion atom-name + resname → AMBER
+    canonical (Na+/Cl-); SOL → WAT. Idempotent."""
+    out: List[str] = []
+    with open(pdb_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith(("ATOM", "HETATM")) and len(line) >= 27:
+                resname = line[17:20].strip()
+                if resname in _ION_RENAMES:
+                    new_atom, new_res = _ION_RENAMES[resname]
+                    line = line[:12] + f"{new_atom:^4s}" + line[16] + f"{new_res:>3s}" + line[20:]
+                elif resname in _WATER_RENAMES:
+                    new_res = _WATER_RENAMES[resname]
+                    line = line[:17] + f"{new_res:>3s}" + line[20:]
+            out.append(line)
+    from .render import atomic_write_text
+    atomic_write_text(pdb_path, "".join(out))
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def prepare_fingerprint(cfg: Dict) -> Dict:
+    """What a_top was built from: the forcefield and solvent settings and the
+    contents of the input structure and custom parameter files."""
+    root = Path(cfg["_root"])
+
+    def _resolve(entry: str) -> Path:
+        p = Path(entry).expanduser()
+        return p if p.is_absolute() else (root / p).resolve()
+
+    ff = cfg["forcefield"]
+    return {
+        "forcefield": {k: v for k, v in ff.items() if k not in ("custom_prep", "custom_frcmod")},
+        "solvent": dict(cfg["solvent"]),
+        "input_sha256": _sha256(_resolve(cfg["input"]["pdb"])),
+        "custom_sha256": {Path(e).name: _sha256(_resolve(e))
+                          for key in ("custom_prep", "custom_frcmod") for e in ff[key]},
+    }
+
+
+def check_prepare_reuse(cfg: Dict, a_top: Path) -> None:
+    """Refuse to reuse a_top built from other settings or files than system.yaml
+    now names. A topology without a recorded fingerprint (prebuilt, or built by
+    an older mdflow) is used as is, with a warning."""
+    check_incomplete(a_top, stage="prepare")
+    summary = a_top / "prepare_summary.json"
+    if not summary.is_file():
+        print(f"[mdflow] WARNING: {summary} not found; cannot check that a_top matches "
+              f"system.yaml", file=sys.stderr)
+        return
+    recorded = json.loads(summary.read_text()).get("built_from")
+    if recorded is None:
+        return
+    now = prepare_fingerprint(cfg)
+    changed = [k for k in now if recorded.get(k) != now[k]]
+    if changed:
+        raise RuntimeError(
+            f"{a_top} was built from different {', '.join(changed)} than system.yaml now "
+            f"gives. To rebuild it run {redo_cmd('prepare')}, or restore the old settings.")
+
+
+def _check_input_connections(src: Path) -> None:
+    """LEaP scripts do not emit inter-residue bonds; reject explicit declarations."""
+    if src.suffix.lower() in (".cif", ".mmcif"):
+        import gemmi
+        block = gemmi.cif.read_file(str(src)).sole_block()
+        kinds = [str(v).lower() for v in block.find_values("_struct_conn.conn_type_id")]
+        unsupported = [v for v in kinds if v in {"disulf", "covale"}]
+    else:
+        lines = src.read_text(errors="replace").splitlines()
+        unsupported = ["disulf" for line in lines
+                       if line.startswith("SSBOND")]
+        # LINK does not encode a reliable distinction between coordination and
+        # covalent bonds. Resolve such inputs before topology generation.
+        unsupported += ["LINK" for line in lines
+                        if line.startswith("LINK  ")]
+        residues = {int(line[6:11]): line[17:27] for line in lines
+                    if line.startswith(('ATOM  ', 'HETATM'))}
+        for line in lines:
+            if not line.startswith('CONECT'):
+                continue
+            serials = [int(line[i:i + 5]) for i in range(6, len(line), 5)
+                       if line[i:i + 5].strip()]
+            if len(serials) < 2 or any(serial not in residues for serial in serials):
+                raise ValueError(f'{src}: invalid CONECT atom references')
+            if any(residues[serial] != residues[serials[0]] for serial in serials[1:]):
+                unsupported.append('CONECT')
+    if unsupported:
+        raise ValueError(
+            f"{src}: {len(unsupported)} explicit inter-residue connection(s) "
+            f"({', '.join(sorted(set(unsupported)))}) cannot be preserved by prepare. "
+            "Use an externally prepared, bond-validated AMBER topology; do not remove "
+            "the connection records just to bypass this check. Metal coordination "
+            "and covalent bonds must be resolved explicitly."
+        )
+
+
+def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
+    """Produce {workdir}/a_top/{complex.pdb,complex.parm7,complex.rst7,complex.cif}.
+
+    `cfg` is the merged config dict; `workdir` is the per-system root dir.
+    """
+    workdir = Path(workdir).resolve()
+    a_top = workdir / "a_top"
+    a_top.mkdir(parents=True, exist_ok=True)
+
+    # 0. copy / convert input structure to a_top
+    src = Path(cfg["input"]["pdb"])
+    if not src.is_absolute():
+        src = (Path(cfg["_root"]) / src).resolve()
+    if not src.exists():
+        raise FileNotFoundError(f"input structure missing: {src}")
+    _check_input_connections(src)
+
+    # Configured inputs inside a_top are sources, not disposable stage artifacts.
+    keep = set()
+    for entry in [str(src), *cfg["forcefield"]["custom_prep"], *cfg["forcefield"]["custom_frcmod"]]:
+        source = Path(entry).expanduser()
+        source = source if source.is_absolute() else Path(cfg["_root"]) / source
+        try:
+            keep.add(source.resolve().relative_to(a_top).parts[0])
+        except ValueError:
+            pass
+    begin_recompute(a_top, stage="prepare", keep=keep)
+
+    canonical_cif = a_top / "complex.cif"
+    canonical_pdb = a_top / "complex.pdb"
+    if src.suffix.lower() in (".cif", ".mmcif"):
+        shutil.copy2(src, canonical_cif)
+        pdblib.cif_to_pdb(canonical_cif, canonical_pdb)
+    else:
+        shutil.copy2(src, canonical_pdb)
+        # write a placeholder CIF for downstream chain-counting
+        try:
+            import gemmi  # type: ignore
+            st = gemmi.read_structure(str(canonical_pdb))
+            st.write_minimal_pdb(str(a_top / ".sanity.pdb"))
+            doc = st.make_mmcif_document()
+            doc.write_file(str(canonical_cif))
+        except Exception:
+            shutil.copy2(canonical_pdb, canonical_cif)
+
+    # 1. snapshot original solute layout for TER reinsertion
+    original_pdb = a_top / "complex_orig.pdb"
+    shutil.copy2(canonical_pdb, original_pdb)
+
+    # 2. first TER pass — fix any tleap-friendly TER placements
+    pdblib.insert_ter_against_reference(original_pdb, canonical_pdb, canonical_pdb,
+                                       sequence_source=src)
+
+    # 3. copy custom force-field files into a_top
+    ff = cfg["forcefield"]
+    cfg_root = Path(cfg["_root"])
+    staged: Dict[str, Path] = {}
+    for key in ("custom_prep", "custom_frcmod"):
+        for entry in ff[key]:
+            p = Path(entry).expanduser()
+            if not p.is_absolute():
+                p = (cfg_root / p).resolve()
+            if not p.is_file():
+                raise FileNotFoundError(f"forcefield.{key} entry {entry!r} not found (looked at {p})")
+            if staged.setdefault(p.name, p.resolve()) != p.resolve():
+                raise ValueError(f"forcefield custom files {str(staged[p.name])!r} and {str(p)!r} "
+                                 f"share the name {p.name!r}; they are copied into a_top/ by name, "
+                                 f"so rename one of them")
+            dst = a_top / p.name
+            if dst.resolve() != p.resolve():      # an entry may already point into a_top/
+                shutil.copy2(p, dst)
+
+    # 4. tleap solvate
+    leap_ctx = {
+        "ff_protein": ff["protein"],
+        "ff_water": ff["water"],
+        "ff_general": ff["general"],
+        "water_box": ff["water_box"],
+        "water_frcmod": ff["water_frcmod"],
+        "ions_frcmod": ff["ions_frcmod"],
+        "extra_atom_types": ff["extra_atom_types"],
+        "custom_prep": [Path(p).name for p in ff["custom_prep"]],
+        "custom_frcmod": [Path(p).name for p in ff["custom_frcmod"]],
+        "buffer_A": cfg["solvent"]["buffer_A"],
+        "pdb_in": "complex.pdb",
+        "parm_out": "solvated.parm7",
+        "rst_out": "solvated.rst7",
+        "pdb_out": "solvated.pdb",
+    }
+    leap1 = a_top / "leap1.in"
+    render.render_to("leap_solvate.in.j2", leap_ctx, leap1)
+    _run_tleap("leap1.in", a_top)
+
+    # 5. parmed → gro/top
+    _evict_amber_parmed()
+    import parmed as pmd  # type: ignore
+    amber = pmd.load_file(str(a_top / "solvated.parm7"), str(a_top / "solvated.rst7"))
+    amber.save(str(a_top / "solvated.gro"), overwrite=True)
+    amber.save(str(a_top / "solvated.top"), overwrite=True)
+
+    _sed_inplace(a_top / "solvated.top", [("WAT", "SOL")])
+
+    # 6. gmx grompp + genion
+    gmx = _gmx_exec()
+    ions_mdp = a_top / "ions.mdp"
+    shutil.copy2(render.package_static("ions.mdp"), ions_mdp)
+    _run([gmx, "grompp", "-f", "ions.mdp", "-c", "solvated.gro", "-p",
+          "solvated.top", "-o", "ions.tpr", "-maxwarn", "9999"], cwd=a_top)
+    salt = cfg["solvent"]["ion_concentration"]
+    pos = cfg["solvent"]["ion_pos"]
+    neg = cfg["solvent"]["ion_neg"]
+    # Pass uppercase ion names so the PDB columns are case-stable across gmx
+    # versions; AMBER expects 'Na+' / 'Cl-' which we substitute in step 7.
+    pname = pos.rstrip("+").upper()
+    nname = neg.rstrip("-").upper()
+    _run([gmx, "genion", "-s", "ions.tpr", "-o", "ionized.gro",
+          "-p", "solvated.top", "-neutral", "-conc", str(salt),
+          "-pname", pname, "-nname", nname,
+          "-seed", "1"], cwd=a_top, input_str="SOL\n")
+    _run([gmx, "editconf", "-f", "ionized.gro", "-o", "ionized.pdb"], cwd=a_top)
+
+    # 7. AMBER-friendly atom & residue names: NA/Na → Na+, CL/Cl → Cl-,
+    # SOL/HOH → WAT. Column-aware to survive different gmx output conventions.
+    _normalize_ions_and_water(a_top / "ionized.pdb")
+
+    # 8. Restore source sequence breaks and explicit TER before the second tleap.
+    # Use the solute PDB snapshot as the reference, NOT the gemmi-written CIF:
+    # gemmi collapses many same-resname HETATM (e.g. crystal waters in one chain)
+    # to a single auth_seq_id, which makes Bio.PDB's MMCIFParser raise
+    # "Atom O defined twice". A second pass that placed TER by per-chain residue
+    # counts is gone: Bio.PDB merges a chain's hetero residues listed after another
+    # chain into that chain, which moved the count boundary into the next chain.
+    pdblib.insert_ter_against_reference(original_pdb, a_top / "ionized.pdb",
+                                        a_top / "ionized.pdb", sequence_source=src)
+
+    # 9. second tleap, no solvateBox (just rebuild box); outputs are checked
+    # before they take the complex.* names the pipeline keys on
+    leap2 = a_top / "leap2.in"
+    render.render_to("leap_resolvate.in.j2", {
+        **leap_ctx, "pdb_in": "ionized.pdb", "parm_out": "final.parm7",
+        "rst_out": "final.rst7", "pdb_out": "final.pdb"}, leap2)
+    _run_tleap("leap2.in", a_top)
+    summary = _check_final_topology(a_top / "final.parm7", a_top / "final.rst7", cfg)
+    summary["built_from"] = prepare_fingerprint(cfg)
+    render.atomic_write_text(a_top / "prepare_summary.json", json.dumps(summary, indent=2) + "\n")
+    for ext in ("pdb", "rst7", "parm7"):        # parm7 last: its presence marks success
+        os.replace(a_top / f"final.{ext}", a_top / f"complex.{ext}")
+    finish_recompute(a_top)
+
+    return {
+        "parm": str(a_top / "complex.parm7"),
+        "rst": str(a_top / "complex.rst7"),
+        "pdb": str(a_top / "complex.pdb"),
+        "cif": str(canonical_cif),
+        "a_top": str(a_top),
+    }

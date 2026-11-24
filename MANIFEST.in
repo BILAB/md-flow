@@ -1,0 +1,21 @@
+include README.md
+include CHANGELOG.md
+include LICENSE
+include conda-env.yml
+include MANIFEST.in
+include pyproject.toml
+include .claude-plugin/plugin.json
+include .codex-plugin/plugin.json
+include .antigravity-plugin/plugin.json
+include benchmark.md
+
+graft skills
+graft examples
+
+recursive-include src/mdflow/templates *.j2 *.mdp *.md *.html *.css
+recursive-include src/mdflow/sites *.yaml
+
+prune **/__pycache__
+prune **/.pytest_cache
+prune **/*.egg-info
+global-exclude *.pyc *.pyo

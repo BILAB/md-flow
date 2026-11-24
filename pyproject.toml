@@ -1,0 +1,97 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mdflow"
+description = "AMBER enzyme–substrate MD, trajectory analysis, snapshot sampling and reports."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Takuto Ohmura" }]
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["molecular-dynamics", "MMPBSA", "AMBER", "pmemd", "protein-ligand", "free-energy", "MCP", "structural-biology"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Chemistry",
+]
+dynamic = ["version"]
+dependencies = [
+    "click>=8.0,<9",
+    "click-default-group>=1.2",
+    "PyYAML>=6.0",
+    "Jinja2>=3.0",
+    "biopython>=1.79",
+    "gemmi>=0.6",
+    "ParmEd>=4.0",
+    "numpy>=1.20",
+]
+
+[project.optional-dependencies]
+report = ["matplotlib>=3.6"]
+mcp = ["mcp>=1.0"]
+test = ["pytest>=7"]
+dev = ["pytest>=7", "pytest-cov", "ruff", "build", "twine"]
+
+[project.urls]
+Homepage   = "https://github.com/t-0hmura/mdflow"
+Repository = "https://github.com/t-0hmura/mdflow"
+Issues     = "https://github.com/t-0hmura/mdflow/issues"
+
+[project.scripts]
+mdflow = "mdflow.cli:cli"
+mdflow-mcp = "mdflow.mcp.server:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "mdflow.__version__" }
+
+[tool.setuptools.package-data]
+mdflow = ["templates/*.j2", "templates/*.mdp", "templates/*.md", "templates/*.html", "templates/*.css", "sites/*.yaml"]
+
+[tool.setuptools.data-files]
+"share/mdflow" = ["README.md", "benchmark.md"]
+"share/mdflow/examples/1ubq_protein" = ["examples/1ubq_protein/*"]
+"share/mdflow/examples/trypsin_benzamidine" = ["examples/trypsin_benzamidine/*"]
+"share/mdflow/.claude-plugin" = [".claude-plugin/plugin.json"]
+"share/mdflow/.codex-plugin" = [".codex-plugin/plugin.json"]
+"share/mdflow/.antigravity-plugin" = [".antigravity-plugin/plugin.json"]
+"share/mdflow/skills/md-flow" = ["skills/md-flow/*.md"]
+"share/mdflow/skills/md-flow/agents" = ["skills/md-flow/agents/*.yaml"]
+"share/mdflow/skills/md-flow/assets" = ["skills/md-flow/assets/*.md", "skills/md-flow/assets/*.html"]
+"share/mdflow/skills/mdflow-parameters" = ["skills/mdflow-parameters/*.md"]
+"share/mdflow/skills/mdflow-parameters/references" = ["skills/mdflow-parameters/references/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["build", "dist"]
+
+[tool.ruff.lint]
+# Conservative starting rule set — errors + common bug classes only. Tighten
+# (add I, B, UP, SIM, …) when adopting a stricter style; never *loosen* later.
+select = [
+    "E9",   # syntax errors
+    "F",    # pyflakes (undefined name, unused import, etc.)
+    "W",    # pycodestyle warnings (whitespace, trailing newline)
+    "E7",   # statement-level pycodestyle (E711, E712, E714)
+]
+ignore = [
+    "E741",  # ambiguous variable name 'l' / 'I' / 'O' — common in MD/chem code
+]

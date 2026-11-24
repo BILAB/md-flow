@@ -1,0 +1,44 @@
+# Install-verification example: ubiquitin (PDB 1UBQ, 76 residues, single chain).
+# Used to confirm a_top → minimize → equilibrate → production runs end-to-end on
+# your environment. The mmpbsa stage is intentionally NOT exercised here because
+# 1UBQ has no second chain / no ligand; for a protein-ligand MMPBSA example see
+# ../trypsin_benzamidine/.
+#
+# Runtime expectation on a single workstation GPU: < 5 min.
+# Source: RCSB PDB entry 1UBQ (Vijay-Kumar, Bugg, Cook 1987).
+input:
+  pdb: complex.cif
+
+forcefield:
+  protein: ff19SB
+  water: opc
+  general: gaff2
+
+solvent:
+  buffer_A: 10.0
+  ion_concentration: 0.15
+
+replicas: 1                     # the default procedure runs 3
+
+md:
+  minimize:
+    stage1: { nstlim: 50,  maxcyc: 50,  ncyc: 25 }
+    stage2: { nstlim: 50,  maxcyc: 50,  ncyc: 25 }
+  equilibrate:
+    nvt_steps: 200
+    npt_steps: [200, 200]
+    restraint_weights: [10.0, 5.0, 1.0]
+  production:
+    total_steps: 1000   # ~2 ps; install verification only
+    split_segments: 1
+    ntpr: 100
+    ntwx: 100
+    ntwr: 500
+  gate:
+    enabled: false      # 0.4 ps stages cannot pass the equilibration gate; keep it on for real runs
+
+hpc:
+  site: local
+
+# To run only through production (skip mmpbsa which requires a 2-chain complex):
+#   mdflow run -c system.yaml --to production

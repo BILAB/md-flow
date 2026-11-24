@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ result.case }} — MD analysis</title><style>{{ report_css|safe }}
+{{ master_css|safe }}</style></head>
+<body><main class="wrap">
+<header class="top"><div class="eyebrow">Enzyme–substrate MD · analysis record</div><h1>{{ result.case }}</h1>
+<p class="lede">MD analysis from recorded trajectory windows</p>
+<nav class="toc"><a href="#coverage">1. Coverage</a><a href="#structure">2. Structure</a><a href="#energy">3. MM/PBSA</a><a href="#sampling">4. Snapshots</a><a href="#methods">5. Methods</a><a href="#interpretation">6. Interpretation</a><a href="#limits">7. Limits</a><a href="#data">Data</a></nav></header>
+<ol class="findings"><li><span><b>{{ result.frames }} frames from {{ included|length }} included replicas.</b> Excluded and failed replicas remain listed.</span></li>
+<li><span><b>Protein and substrate RMSD share one protein fit.</b> PCA uses one pooled mean and basis.</span></li>
+<li><span><b>Interpretation requires author review.</b> Frame averages do not establish convergence, mechanism or binding affinity.</span></li></ol>
+<section id="coverage"><h2><span class="sec">01</span>Replica coverage</h2>
+<p class="prose">Table 1. Each row gives the retained interval and measured frames for one replica. Times refer to native trajectory frames.</p>
+<div class="tblwrap"><table class="sum gen"><thead><tr><th>Replica</th><th>Stage / status</th><th>Frames / time (ns)</th><th>Mean protein / substrate RMSD (Å)</th><th>NAC hits / frames</th></tr></thead><tbody>
+{% for rep in replicas %}<tr><td>{{ rep.id }}</td><td>{{ rep.stage }} · {{ 'unrestrained' if rep.unrestrained else 'restrained' }}<br>{{ rep.status }}{% if rep.reason is defined %}: {{ rep.reason }}{% endif %}</td>
+{% if rep.status == 'included' %}<td>{{ rep.frames }}<br>{{ '%.4g'|format(rep.time_start_ps/1000) }}–{{ '%.4g'|format(rep.time_end_ps/1000) }}</td><td>{{ '%.4g'|format(rep.protein_rmsd_A.mean) }} / {{ '%.4g'|format(rep.substrate_rmsd_A.mean) }}</td><td>{% if rep.nac is defined %}{{ rep.nac.count }} / {{ rep.nac.denominator }} ({{ '%.4g'|format(rep.nac.fraction) }}){% else %}Not defined{% endif %}</td>{% else %}<td colspan="3">Excluded from calculated summaries</td>{% endif %}</tr>{% endfor %}
+</tbody></table></div>
+{% if result.nac_definition and result.nac_definition.any_of is defined %}
+<h3 class="sub">Alternative NAC channels</h3><p class="prose">Each channel requires all its conditions in the same frame. The integrated count above includes a frame once even when multiple channels pass.</p>
+<div class="tblwrap"><table class="sum gen"><thead><tr><th>Replica</th><th>Channel</th><th>Hits / frames</th><th>Fraction</th></tr></thead><tbody>{% for rep in included %}{% for channel, counts in rep.nac.channels.items() %}<tr><td>{{ rep.id }}</td><td>{{ channel }}</td><td>{{ counts.count }} / {{ counts.denominator }}</td><td>{{ '%.4g'|format(counts.fraction) }}</td></tr>{% endfor %}{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="prose muted">Only the included windows contribute to these summaries; coverage alone does not establish independent sampling.</p></section>
+<section id="structure"><h2><span class="sec">02</span>Structural observations</h2>
+{% for plot in plots %}<figure class="plate"><figcaption class="figcap"><span class="fig">Figure {{ loop.index }}</span><h3>{{ plot.title }}</h3><p>{{ plot.caption }}</p></figcaption><img src="{{ plot.data }}" alt="{{ plot.title }}"></figure>{% endfor %}
+<p class="prose muted">These figures describe the analyzed frames. The author should relate trends and replica differences to the hypothesis in the interpretation section.</p></section>
+<section id="energy"><h2><span class="sec">03</span>MM/PBSA</h2>{% set mb = result.mmpbsa %}<p class="prose">Status: <strong>{{ mb.status }}</strong>.</p>
+{% if mb.status in ['parsed', 'by_replica'] %}{% set rows = mb.replicas if mb.status == 'by_replica' else [mb] %}
+<p class="prose">Table 2. DELTA TOTAL is an endpoint energy estimate. The reported SD and SE are copied from MMPBSA.py and are not corrected for frame correlation. Replica results are shown separately.</p>
+<div class="tblwrap"><table class="sum gen"><thead><tr><th>Replica</th><th>Status / method</th><th>Mean / units</th><th>Reported SD / SE</th><th>Entropy / applicability / source</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.id|default(included[0].id) }}</td><td>{{ row.status }}{% if row.status == 'parsed' %} / {{ row.method|upper }}{% endif %}</td>{% if row.status == 'parsed' %}<td>{{ '%.5g'|format(row.delta_total_mean) }} {{ row.units }}</td><td>{{ row.reported_std_dev }} / {{ row.reported_std_error }}</td><td>{{ row.entropy }}<br>{{ row.applicability }}<br>{{ row.source }}</td>{% else %}<td colspan="3">{{ row.reason }}</td>{% endif %}</tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="prose">{{ mb.reason }}</p>{% endif %}
+<p class="prose muted">Interpret these estimates only with their declared model, receptor/substrate selections and entropy treatment.</p></section>
+<section id="sampling"><h2><span class="sec">04</span>Selected structures</h2>{% if snapshots %}
+<p class="prose">Table 3. Every structure comes from an actual native trajectory frame; the selection reason and frame identity accompany each download.</p>
+<div class="tblwrap"><table class="sum gen"><thead><tr><th>Replica / stage</th><th>Frame / time (ns)</th><th>Selection reason</th><th>Structures</th></tr></thead><tbody>{% for snapshot in snapshots %}<tr><td>{{ snapshot.replica }} / {{ snapshot.stage }}</td><td>{{ snapshot.frame }} / {{ '%.5g'|format(snapshot.time_ps/1000) }}</td><td>{{ snapshot.selection_reason }}</td><td><a href="{{ snapshot.data }}" download="{{ snapshot.relative }}">PDB</a> · <a href="{{ snapshot.restart_data }}" download="{{ snapshot.restart }}">AMBER restart</a></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="prose">No snapshot set supplied.</p>{% endif %}<p class="prose muted">Selected frames represent the stated sampling rule; their selection does not establish reaction readiness or state populations.</p></section>
+<section id="methods"><h2><span class="sec">05</span>Methods</h2>
+<p class="prose">Periodic imaging precedes common-reference fitting. Protein and substrate RMSD use the same transform. Fluctuations are calculated after fitting. PCA uses one pooled fitted atom set, common mean and unweighted basis.</p>
+<div class="tblwrap"><table class="sum gen"><thead><tr><th>Quantity</th><th>Selection / reference</th></tr></thead><tbody>{% for key, mask in result.masks.items() %}<tr><td>{{ key }}</td><td><code>{{ mask }}</code></td></tr>{% endfor %}<tr><td>Imaging anchor</td><td><code>{{ result.imaging.anchor_mask }}</code></td></tr><tr><td>Reference</td><td>Native frame {{ result.reference.frame }}; SHA-256 <code>{{ result.reference.sha256 }}</code>; atom order follows the supplied topology.</td></tr><tr><td>Coordinate tool</td><td>{{ result.cpptraj.version }}</td></tr></tbody></table></div>
+{% if result.nac_definition %}<p class="prose">{{ 'Natural NAC occurrence in unrestrained production' if result.nac_definition.occurrence else 'Configured geometry fraction; not a natural NAC occurrence estimate' }}. Source: {{ result.nac_definition.source }}.</p>
+{% if result.nac_definition.any_of is defined %}<p class="prose">Any listed channel may pass (OR); every criterion within a channel must hold together (AND).</p>{% for channel in result.nac_definition.any_of %}<h3 class="sub">{{ channel.id }}</h3><ul class="prose list">{% for c in channel.criteria %}<li><code>{{ c.observable }} {{ c.op }} {{ c.value }}</code></li>{% endfor %}</ul>{% endfor %}
+{% else %}<p class="prose">All criteria must hold together (AND).</p><ul class="prose list">{% for c in result.nac_definition.criteria %}<li><code>{{ c.observable }} {{ c.op }} {{ c.value }}</code></li>{% endfor %}</ul>{% endif %}
+{% else %}<p class="prose">No NAC criteria were configured.</p>{% endif %}
+<p class="prose">Full trajectory identities, native windows, times, atom mappings and hashes are in the downloadable data.</p></section>
+<section id="interpretation"><h2><span class="sec">06</span>Interpretation</h2><p class="prose">Not supplied. Use the editable writing template to connect observations, replica differences and the stated comparison. The generated report does not infer mechanism, convergence or binding affinity.</p></section>
+<section id="limits"><h2><span class="sec">07</span>Limits</h2><ul class="prose list">{% for limit in result.limits %}<li>{{ limit }}</li>{% endfor %}</ul><p class="prose">PCA coordinates describe the sampled structures and do not establish state populations.</p></section>
+<section id="data"><h2><span class="sec">S</span>Data and writing template</h2><ul class="prose list">{% for link in links %}<li><a href="{{ link.data }}" download="{{ link.name }}">{{ link.name }}</a></li>{% endfor %}</ul>
+<details class="supp"><summary>Block diagnostics</summary><div class="in"><p class="prose">Contiguous blocks within each replica are descriptive. Short final blocks remain visible. No independent-frame uncertainty is inferred.</p>
+{% for rep in included %}<h3 class="sub">{{ rep.id }}</h3><div class="tblwrap"><table class="sum gen"><thead><tr><th>Protein RMSD block</th><th>Frames</th><th>Mean (Å)</th><th>Full block</th></tr></thead><tbody>{% for block in rep.protein_rmsd_A.blocks %}<tr><td>{{ block.start_index }}–{{ block.end_index }}</td><td>{{ block.frames }}</td><td>{{ '%.4g'|format(block.mean) }}</td><td>{{ block.complete }}</td></tr>{% endfor %}</tbody></table></div>{% if rep.nac is defined %}<div class="tblwrap"><table class="sum gen"><thead><tr><th>NAC / geometry block</th><th>Frames</th><th>Fraction</th><th>Full block</th></tr></thead><tbody>{% for block in rep.nac.blocks %}<tr><td>{{ block.start_index }}–{{ block.end_index }}</td><td>{{ block.frames }}</td><td>{{ '%.4g'|format(block.mean) }}</td><td>{{ block.complete }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}{% endfor %}</div></details>
+<details class="supp"><summary>Report-writing instructions</summary><div class="in"><pre class="code">{{ writing }}</pre></div></details></section>
+</main></body></html>

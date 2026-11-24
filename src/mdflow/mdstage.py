@@ -1,0 +1,174 @@
+"""Run a chain of pmemd segments in one stage directory.
+
+Shared by equilibrate, rest_pr, pre_pr and production: each segment starts from
+the previous one's restart, finished segments are kept when their inputs are
+unchanged, and the run resumes at the first unfinished one.
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import tempfile
+from pathlib import Path
+from typing import Callable, Dict, List
+
+from . import __version__, render, runlog
+from .completion import check_reuse, completed_prefix, redo_cmd, stage_finished
+
+_STAGE_CODE = {"equilibrate": 1, "rest_pr": 2, "pre_pr": 3, "production": 4}
+
+
+def segment_seed(cfg: Dict, replica: int, stage: str, index: int) -> int:
+    """pmemd `ig` for segment `index` (1-based) of `stage` in `replica`.
+
+    With md.seed set to a non-negative base, every segment gets its own fixed
+    seed; otherwise -1 (pmemd draws one from the clock and prints it, see
+    run_record.jsonl)."""
+    base = (cfg.get("md") or {}).get("seed")
+    if base is None or int(base) < 0:
+        return -1
+    return int(base) + 100000 * int(replica) + 1000 * _STAGE_CODE[stage] + int(index)
+
+
+def _sha256(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+_SEED_USED = re.compile(r"Setting random seed to\s+(\d+)")
+
+
+def record_run(d: Path, stem: str, cmd: List[str], files: Dict[str, Path]) -> None:
+    """Append what this segment actually ran with to d/run_record.jsonl."""
+    out = (d / f"{stem}.out").read_text(errors="replace") if (d / f"{stem}.out").is_file() else ""
+    m = _SEED_USED.search(out)
+    ig = re.search(r"\big\s*=\s*(-?\d+)", (d / f"{stem}.in").read_text()) if (d / f"{stem}.in").is_file() else None
+    rec = {
+        "stem": stem,
+        "finished": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "host": socket.gethostname(),
+        "mdflow": __version__,
+        "argv": cmd,
+        "engine": shutil.which(cmd[0]) or cmd[0],
+        "ig": int(ig.group(1)) if ig else None,
+        "seed_used": int(m.group(1)) if m else (int(ig.group(1)) if ig and int(ig.group(1)) >= 0 else None),
+        "sha256": {name: _sha256(Path(p)) for name, p in files.items()},
+    }
+    with open(d / "run_record.jsonl", "a") as fh:
+        fh.write(json.dumps(rec) + "\n")
+
+
+INCOMPLETE = ".recompute_incomplete.json"
+
+
+def check_incomplete(d: Path, *, stage: str) -> None:
+    if (d / INCOMPLETE).exists():
+        raise RuntimeError(f"{d}: interrupted recomputation; old outputs are archived. "
+                           f"To redo this stage run {redo_cmd(stage)}.")
+
+
+def begin_recompute(d: Path, *, stage: str, keep: set[str] | None = None) -> None:
+    """Mark first, then rename old artifacts out of the active stage directory.
+
+    A crash even halfway through archiving leaves the marker in place. The
+    prepare lock and explicitly configured source files stay at their paths.
+    """
+    archive_root = d / ".previous"
+    archive_root.mkdir(exist_ok=True)
+    archive = Path(tempfile.mkdtemp(prefix="run-", dir=archive_root))
+    excluded = {INCOMPLETE, ".previous", ".prepare.lock", *(keep or set())}
+    old = [p for p in d.iterdir() if p.name not in excluded]
+    record = json.dumps({"stage": stage, "started": datetime.datetime.now().astimezone().isoformat(),
+                         "archive": str(archive), "artifacts": sorted(p.name for p in old)}, indent=2) + "\n"
+    render.atomic_write_text(d / INCOMPLETE, record)
+    render.atomic_write_text(archive / "archive_record.json", record)
+    for p in old:
+        os.replace(p, archive / p.name)
+
+
+def finish_recompute(d: Path) -> None:
+    (d / INCOMPLETE).unlink(missing_ok=True)
+
+
+def check_dependencies(d: Path, stems: List[str], parm: Path, start: Path, *, stage: str) -> None:
+    """Require the latest record of every reused segment to prove its inputs."""
+    if not stems:
+        return
+    try:
+        records = {}
+        for line in (d / "run_record.jsonl").read_text().splitlines():
+            rec = json.loads(line)
+            if not isinstance(rec, dict) or not isinstance(rec.get("sha256"), dict):
+                raise ValueError("malformed run record")
+            records[rec["stem"]] = rec["sha256"]
+        topology_hash = _sha256(Path(parm))
+        for i, stem in enumerate(stems):
+            predecessor = Path(start) if i == 0 else d / f"{stems[i - 1]}.rst7"
+            hashes = records[stem]
+            if not topology_hash or hashes.get("parm7") != topology_hash:
+                raise ValueError(f"{stem}: topology hash is missing or differs")
+            start_hash = _sha256(predecessor)
+            if not start_hash or hashes.get("start") != start_hash:
+                raise ValueError(f"{stem}: starting-coordinate hash is missing or differs from {predecessor.name}")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"{d}: cannot reuse {stage}: missing, ambiguous or changed run provenance "
+                           f"({exc}). To redo this stage run {redo_cmd(stage)}.") from exc
+
+
+def run_segments(d: Path, stems: List[str], inputs: Dict[str, str], parm: Path,
+                 start_rst: Path, engine: List[str], run: Callable[[List[str], Path], None],
+                 *, force: bool = False, aux: Dict[str, str] | None = None,
+                 ref: bool = False, label: str = "stage", validate: Callable = stage_finished,
+                 finalize: Callable[[int], None] | None = None) -> int:
+    """Run `stems` in order in `d`; return how many were already finished.
+
+    `inputs` maps each stem to its rendered .in text; `aux` maps every other file
+    the stems read (disang.rst, dist3.rst, ...) to its text. `ref` passes each
+    segment's starting coordinates as the positional-restraint reference.
+    """
+    aux = aux or {}
+    if force:
+        begin_recompute(d, stage=label)
+    else:
+        check_incomplete(d, stage=label)
+    n_done = 0 if force else completed_prefix(d, stems, check=validate)
+    if n_done:
+        print(f"[mdflow] {label}: {n_done}/{len(stems)} segments already finished",
+              flush=True, file=sys.stderr)
+    check_reuse(d, stems[:n_done], inputs, aux, stage=label)
+    check_dependencies(d, stems[:n_done], parm, start_rst, stage=label)
+    for name, text in aux.items():
+        render.atomic_write_text(d / name, text)
+    for i in range(n_done, len(stems)):
+        stem = stems[i]
+        rst_in = start_rst if i == 0 else d / f"{stems[i - 1]}.rst7"
+        render.atomic_write_text(d / f"{stem}.in", inputs[stem])
+        cmd = [*engine, "-O", "-i", f"{stem}.in", "-o", f"{stem}.out",
+               "-p", str(parm), "-c", str(rst_in)]
+        if ref:
+            cmd += ["-ref", str(rst_in)]
+        cmd += ["-r", f"{stem}.rst7", "-x", f"{stem}.nc", "-inf", f"{stem}.info"]
+        runlog.segment(d.parent, "segment_start", label, stem)
+        run(cmd, d)
+        if not validate(d, stem):
+            raise RuntimeError(f"{stem}: the MD engine exited 0 but output/restart/trajectory "
+                               "failed completion validation")
+        record_run(d, stem, cmd, {"in": d / f"{stem}.in", "parm7": Path(parm), "start": Path(rst_in),
+                                  "rst7": d / f"{stem}.rst7",
+                                  **{name: d / name for name in aux}})
+        runlog.segment(d.parent, "segment_done", label, stem)
+    if finalize is not None:
+        finalize(n_done)
+    finish_recompute(d)
+    return n_done

@@ -1,0 +1,100 @@
+# {{ result.case|md }} — MD analysis
+
+{{ result.frames }} analyzed frames across {{ included|length }} included replicas.
+
+## Results
+
+| Replica | Stage | Status | Frames | Protein / substrate mean RMSD (Å) | NAC hits / frames |
+| --- | --- | --- | ---: | --- | --- |
+{% for rep in replicas %}| {{ rep.id|md }} | {{ rep.stage|md }} ({{ 'unrestrained' if rep.unrestrained else 'restrained' }}) | {{ rep.status|md }}{% if rep.reason is defined %}: {{ rep.reason|md }}{% endif %} | {% if rep.status == 'included' %}{{ rep.frames }} | {{ '%.4g'|format(rep.protein_rmsd_A.mean) }} / {{ '%.4g'|format(rep.substrate_rmsd_A.mean) }} | {% if rep.nac is defined %}{{ rep.nac.count }} / {{ rep.nac.denominator }} ({{ '%.4g'|format(rep.nac.fraction) }}){% else %}Not defined{% endif %}{% else %}— | — | —{% endif %} |
+{% endfor %}
+{% if result.nac_definition and result.nac_definition.any_of is defined %}
+### Alternative NAC channels
+
+Each channel requires all its conditions in the same frame. The integrated count includes overlapping channel hits once per frame.
+
+| Replica | Channel | Hits / frames | Fraction |
+| --- | --- | ---: | ---: |
+{% for rep in included %}{% for channel, counts in rep.nac.channels.items() %}| {{ rep.id|md }} | {{ channel|md }} | {{ counts.count }} / {{ counts.denominator }} | {{ '%.4g'|format(counts.fraction) }} |
+{% endfor %}{% endfor %}
+{% endif %}
+{% for plot in plots %}
+### {{ plot.title }}
+
+![{{ plot.title }}]({{ assets_name|urlencode }}/{{ plot.relative }})
+
+{{ plot.caption }}
+{% endfor %}
+### Block diagnostics
+
+Contiguous block means are descriptive; short final blocks are retained. No independent-frame standard error or confidence interval is inferred. Full block values for RMSD, geometry and NAC are in [result.json]({{ assets_name|urlencode }}/result.json).
+
+### MM/PBSA
+
+{% set mb = result.mmpbsa %}Status: **{{ mb.status|md }}**.
+{% if mb.status in ['parsed', 'by_replica'] %}
+{% for row in (mb.replicas if mb.status == 'by_replica' else []) %}
+#### {{ row.id|md }}
+
+{% if row.status == 'parsed' %}{{ row.method|upper }} DELTA TOTAL: **{{ '%.5g'|format(row.delta_total_mean) }} {{ row.units|md }}**. Entropy: {{ row.entropy|md }}.
+Reported SD: {{ row.reported_std_dev }}; reported SE: {{ row.reported_std_error }} (not corrected for frame correlation).
+Applicability: {{ row.applicability|md }}. Source: {{ row.source|md }}.
+{% else %}{{ row.status|md }}: {{ row.reason|md }}.
+{% endif %}
+{% endfor %}
+{% if mb.status == 'parsed' %}{{ mb.method|upper }} binding DELTA TOTAL: **{{ '%.5g'|format(mb.delta_total_mean) }} {{ mb.units|md }}**. Entropy: {{ mb.entropy|md }} (declared).
+Reported standard deviation: {{ mb.reported_std_dev }}; reported standard error: {{ mb.reported_std_error }}. {{ mb.error_interpretation|md }}
+Applicability: {{ mb.applicability|md }}. Source: {{ mb.source|md }}.
+{% endif %}
+{% else %}
+{{ mb.reason|md }}
+{% endif %}
+### Selected structures
+
+{% if snapshots %}| Replica / stage | Native frame | Time (ns) | Selection reason | Structure |
+| --- | ---: | ---: | --- | --- |
+{% for snapshot in snapshots %}| {{ snapshot.replica|md }} / {{ snapshot.stage|md }} | {{ snapshot.frame }} | {{ '%.5g'|format(snapshot.time_ps/1000) }} | {{ snapshot.selection_reason|md }} | [PDB]({{ assets_name|urlencode }}/{{ snapshot.relative }}) / [restart]({{ assets_name|urlencode }}/{{ snapshot.restart }}) |
+{% endfor %}{% else %}No snapshot set supplied.
+{% endif %}
+## Methods
+
+Periodic imaging precedes common-reference fitting. Protein and substrate RMSD use the same transform. RMSF is calculated after fitting. PCA uses one pooled fitted atom set and one common mean and basis.
+
+| Quantity | Explicit mask |
+| --- | --- |
+{% for key, mask in result.masks.items() %}| {{ key }} | `{{ mask|md }}` |
+{% endfor %}
+Reference native frame: {{ result.reference.frame }}. Reference SHA-256: `{{ result.reference.sha256 }}`. Coordinate tool: {{ result.cpptraj.version|md }}. Imaging anchor: `{{ result.imaging.anchor_mask|md }}`. AMBER atom order follows the supplied topology.
+
+{% if result.nac_definition %}{{ 'Natural NAC occurrence in unrestrained production' if result.nac_definition.occurrence else 'Configured geometry fraction; not a natural NAC occurrence estimate' }}.
+{% if result.nac_definition.any_of is defined %}
+Any listed channel may pass (OR); every criterion within a channel must hold together (AND).
+{% for channel in result.nac_definition.any_of %}
+#### {{ channel.id|md }}
+
+{% for c in channel.criteria %}- `{{ c.observable }} {{ c.op }} {{ c.value }}`
+{% endfor %}{% endfor %}
+{% else %}
+All criteria must hold together (AND):
+
+{% for c in result.nac_definition.criteria %}- `{{ c.observable }} {{ c.op }} {{ c.value }}`
+{% endfor %}{% endif %}
+Source: {{ result.nac_definition.source|md }}.
+{% else %}No NAC criteria configured.
+{% endif %}
+Full native trajectory windows, times, source identities and atom mappings are in the data files.
+
+## Interpretation
+
+[Author to complete: relate observations to the hypothesis and comparison, citing exact replica counts and figures. Do not infer convergence, mechanism or affinity from these summaries alone.]
+
+## Limits
+
+{% for limit in result.limits %}- {{ limit|md }}
+{% endfor %}
+MM/PBSA DELTA TOTAL is a model-dependent endpoint energy estimate. PCA coordinates are descriptive and do not establish state populations.
+
+## Data and writing template
+
+{% for link in links %}- [{{ link.name }}]({{ assets_name|urlencode }}/{{ link.relative }})
+{% endfor %}

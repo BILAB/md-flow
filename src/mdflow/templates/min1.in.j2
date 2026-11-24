@@ -1,0 +1,15 @@
+stage 1 minimization (solvent / ions only)
+ &cntrl
+    imin=1, nmropt={{ nmropt }}, ntx=1, irest=0,
+    ntxo=1, ntpr={{ ntpr }}, ntwr={{ ntwr }}, ntwx=0,
+    ioutfm=0,
+    ibelly={{ ibelly }}, bellymask='{{ bellymask }}',
+    ntr=0,
+    ntmin=1, maxcyc={{ maxcyc }}, ncyc={{ ncyc }},
+    nstlim={{ nstlim }}, nscm=0,
+    jfastw=0, watnam='WAT', OWTNM='O', hwtnm1='H1', hwtnm2='H2',
+ /
+{% if nmropt %} &wt type='END' /
+DISANG={{ disang }}
+DUMPAVE={{ dumpave }}
+{% endif %}

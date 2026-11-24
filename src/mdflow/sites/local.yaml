@@ -1,0 +1,14 @@
+scheduler: local
+queue: null
+walltime: null
+ngpus: 1
+ncpus: 4
+modules: []
+amber_sh: null            # null = expect amber.sh to be sourced before invocation
+pmemd_sh: null            # AMBER ≥ 24: pmemd ships as a separate tree
+gromacs_bin: gmx          # picked up from PATH
+conda_init: null
+conda_env: null
+node_select: ""
+extra_pbs_directives: []
+mpi_np_minimize: 4

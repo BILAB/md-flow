@@ -1,0 +1,493 @@
+"""PDB / mmCIF helpers: TER insertion, residue counting, chain inspection.
+
+Cofactor-agnostic: solvent residue names are filtered against
+`DEFAULT_SOLVENT_RESNAMES`, everything else is treated as solute.
+"""
+from __future__ import annotations
+
+import os
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
+
+from .defaults import DEFAULT_SOLVENT_RESNAMES
+
+
+SOLVENT_DEFAULT: Set[str] = set(DEFAULT_SOLVENT_RESNAMES)
+
+
+# -----------------------------------------------------------------------------
+# PDB record-column helpers (PDB v3.3 fixed-width)
+# -----------------------------------------------------------------------------
+
+def _recname(line: str) -> str:
+    return line[:6].strip()
+
+
+def _pad80(line: str) -> str:
+    s = line.rstrip("\n")
+    if len(s) < 80:
+        s = s.ljust(80)
+    return s + "\n"
+
+
+def _resname(line: str) -> str:
+    if len(line) < 20:
+        return ""
+    return line[17:20].strip()
+
+
+def _chain(line: str) -> str:
+    return line[21] if len(line) > 21 else " "
+
+
+def _resseq_field(line: str) -> str:
+    if len(line) < 26:
+        return "    "
+    return line[22:26]
+
+
+def _icode(line: str) -> str:
+    return line[26] if len(line) > 26 else " "
+
+
+@dataclass(frozen=True)
+class RefResidue:
+    chain: str
+    resseq: str
+    icode: str
+    resname_field: str
+
+
+def is_solvent(resname: str, solvent_set: Set[str] = SOLVENT_DEFAULT) -> bool:
+    return resname in solvent_set
+
+
+# -----------------------------------------------------------------------------
+# Residue counting
+# -----------------------------------------------------------------------------
+
+def solute_residue_count(structure_path: str | Path,
+                         solvent_set: Set[str] = SOLVENT_DEFAULT) -> int:
+    """Residues in the first model whose resname is not water or a monatomic ion.
+
+    Crystal waters kept in an input structure are still solvent for the purpose
+    of a positional-restraint mask; only protein, ligands and structural ions
+    named outside `solvent_set` count."""
+    p = Path(structure_path)
+    if p.suffix.lower() in (".cif", ".mmcif"):
+        from Bio.PDB import MMCIFParser
+        parser = MMCIFParser(QUIET=True)
+    else:
+        from Bio.PDB import PDBParser
+        parser = PDBParser(QUIET=True)
+    structure = parser.get_structure("structure", str(p))
+    n = 0
+    for model in structure:
+        for chain in model:
+            n += len({residue.id for residue in chain
+                      if not is_solvent(residue.get_resname().strip(), solvent_set)})
+        break
+    return n
+
+
+def parm_residue_names(parm_path: str | Path) -> List[str]:
+    """Residue names of an Amber parm7 (RESIDUE_LABEL), in topology order."""
+    names: List[str] = []
+    in_block = False
+    for line in Path(parm_path).read_text(errors="replace").splitlines():
+        if line.startswith("%FLAG"):
+            in_block = line.split()[1] == "RESIDUE_LABEL"
+        elif in_block and not line.startswith("%"):
+            names += [line[i:i + 4].strip() for i in range(0, len(line), 4) if line[i:i + 4].strip()]
+    return names
+
+
+def check_solute_prefix(parm_path: str | Path, n_solute: int) -> None:
+    """The positional-restraint mask is `:1-{n_solute}`, so none of the first `n_solute`
+    residues of the topology may be a solvent or salt ion. tleap keeps the input order of
+    the non-water residues, so a salt ion (NA, CL, K) listed before a ligand in the input
+    puts the ion inside the mask and pushes the ligand out of it."""
+    names = parm_residue_names(parm_path)
+    inside = [(i, nm) for i, nm in enumerate(names[:n_solute], start=1) if is_solvent(nm)]
+    if inside:
+        i, nm = inside[0]
+        raise ValueError(
+            f"{Path(parm_path).name}: residue {i} ({nm}) is a solvent or salt-ion name inside "
+            f"the solute range 1-{n_solute} that the restraint mask :1-{n_solute} covers, so a "
+            f"solute residue lies outside it. List salt ions (NA, CL, K) after the ligand in "
+            f"the input structure, or drop them, so that the mask covers exactly the solute")
+
+
+def cif_to_pdb(cif_path: str | Path, pdb_path: str | Path) -> None:
+    """Convert CIF → PDB via gemmi. Falls back to Bio.PDB if gemmi missing."""
+    try:
+        import gemmi  # type: ignore
+        st = gemmi.read_structure(str(cif_path))
+        st.setup_entities()
+        st.write_pdb(str(pdb_path))
+    except ImportError:
+        from Bio.PDB import MMCIFParser, PDBIO
+        parser = MMCIFParser(QUIET=True)
+        s = parser.get_structure("s", str(cif_path))
+        io = PDBIO()
+        io.set_structure(s)
+        io.save(str(pdb_path))
+
+
+# -----------------------------------------------------------------------------
+# TER-record insertion (chain boundaries, source polymer sequence, explicit TER)
+# -----------------------------------------------------------------------------
+
+def parse_reference_solute_and_ter(
+    ref_lines: List[str],
+    solvent_set: Set[str],
+    sequence_source: str | Path | None = None,
+) -> Tuple[List[RefResidue], Set[int]]:
+    """Walk the reference PDB; collect non-solvent residues and the index after
+    which a TER must appear. Author numbering alone cannot establish a break."""
+    solute_residues: List[RefResidue] = []
+    ter_after: Set[int] = set()
+
+    prev_res_id: Optional[Tuple[str, str, str, str]] = None
+    last_solute_idx: Optional[int] = None
+
+    seen_first_endmdl = False
+    for line in ref_lines:
+        rn = _recname(line)
+        # Multi-model NMR PDBs: only model 1 contributes; downstream masks
+        # would otherwise see duplicate solute residues.
+        if rn == "ENDMDL":
+            seen_first_endmdl = True
+            continue
+        if seen_first_endmdl:
+            continue
+        if rn in ("ATOM", "HETATM"):
+            rname = _resname(line)
+            if is_solvent(rname, solvent_set):
+                continue
+            # resname is part of the identity: a ligand may reuse a residue number
+            res_id = (_chain(line), _resseq_field(line), _icode(line), line[17:20])
+            if res_id != prev_res_id:
+                solute_residues.append(RefResidue(*res_id))
+                prev_res_id = res_id
+            last_solute_idx = len(solute_residues) - 1
+        elif rn == "TER" and last_solute_idx is not None:
+            ter_after.add(last_solute_idx)
+
+    def _to_int(s: str):
+        try:
+            return int(s.strip())
+        except ValueError:
+            return None
+
+    import gemmi
+    source = (gemmi.read_structure(str(sequence_source)) if sequence_source is not None
+              else gemmi.read_pdb_string("".join(ref_lines)))
+    source.setup_entities()
+    # PDB SEQRES is aligned by gemmi; mmCIF already supplies label_seq_id.
+    source.assign_label_seq_id()
+    positions = {}
+    if len(source):
+        for chain in source[0]:
+            for residue in chain:
+                if residue.entity_type == gemmi.EntityType.Polymer and residue.label_seq is not None:
+                    key = (chain.name, residue.seqid.num, residue.seqid.icode.strip(), residue.name)
+                    positions[key] = (residue.subchain, residue.label_seq)
+
+    def position(residue):
+        return positions.get((residue.chain.strip(), _to_int(residue.resseq),
+                              residue.icode.strip(), residue.resname_field.strip()))
+
+    for i in range(len(solute_residues) - 1):
+        a, b = solute_residues[i], solute_residues[i + 1]
+        if a.chain != b.chain:
+            ter_after.add(i)
+            continue
+        if i in ter_after:
+            continue
+        pa, pb = position(a), position(b)
+        if pa is not None and pb is not None:
+            if pa[0] != pb[0] or pb[1] != pa[1] + 1:
+                ter_after.add(i)
+        else:
+            ia, ib = _to_int(a.resseq), _to_int(b.resseq)
+            if ia is not None and ib is not None and (ib - ia) > 1:
+                raise ValueError(f"Ambiguous author-number gap {a.chain}:{ia}..{ib}: "
+                                 "provide source polymer sequence metadata or an explicit TER; "
+                                 "a numbering gap alone does not establish a peptide break")
+
+    return solute_residues, ter_after
+
+
+def _assign_target_solute_indices(
+    tgt_lines: List[str],
+    solvent_set: Set[str],
+) -> Tuple[List[Optional[int]], int]:
+    line_to_solute_idx: List[Optional[int]] = [None] * len(tgt_lines)
+    prev_res_id: Optional[Tuple[str, str, str, str]] = None
+    solute_idx = -1
+    for i, line in enumerate(tgt_lines):
+        if _recname(line) not in ("ATOM", "HETATM"):
+            continue
+        if is_solvent(_resname(line), solvent_set):
+            continue
+        res_id = (_chain(line), _resseq_field(line), _icode(line), line[17:20])
+        if res_id != prev_res_id:
+            solute_idx += 1
+            prev_res_id = res_id
+        line_to_solute_idx[i] = solute_idx
+    return line_to_solute_idx, (solute_idx + 1)
+
+
+def _apply_ref_residue_fields(line: str, ref: RefResidue) -> str:
+    s = _pad80(line)
+    s = s[:21] + ref.chain + s[22:]
+    s = s[:22] + ref.resseq + s[26:]
+    s = s[:26] + ref.icode + s[27:]
+    return s
+
+
+def _make_ter_line(ref: RefResidue, serial: int = 0) -> str:
+    line = f"TER   {serial:5d}      {ref.resname_field} {ref.chain}{ref.resseq}{ref.icode}"
+    return line.ljust(80) + "\n"
+
+
+def insert_ter_against_reference(
+    ref_pdb: str | Path,
+    in_pdb: str | Path,
+    out_pdb: str | Path,
+    solvent_set: Optional[Set[str]] = None,
+    *, sequence_source: str | Path | None = None,
+) -> Dict[str, int]:
+    """Patch `in_pdb` so TER records and chain-IDs follow `ref_pdb` (which has
+    correct chain assignment but may have lost TER through a tleap roundtrip).
+
+    Returns counters: {ref_solute, tgt_solute, mapped, inserted_TER}.
+    """
+    solvent_set = solvent_set or SOLVENT_DEFAULT
+    ref_lines = Path(ref_pdb).read_text(encoding="utf-8", errors="replace").splitlines(True)
+    tgt_lines = Path(in_pdb).read_text(encoding="utf-8", errors="replace").splitlines(True)
+
+    ref_solute, ref_ter_after = parse_reference_solute_and_ter(ref_lines, solvent_set, sequence_source)
+    line_to_solute_idx, tgt_n = _assign_target_solute_indices(tgt_lines, solvent_set)
+
+    if not ref_solute:
+        raise ValueError(f"no solute residues in reference {ref_pdb}")
+
+    n_map = min(len(ref_solute), tgt_n)
+    out_lines: List[str] = []
+    active: Optional[int] = None
+    inserted = 0
+
+    def _maybe_ter(idx: Optional[int]) -> None:
+        nonlocal inserted
+        if idx is None or idx not in ref_ter_after or idx >= len(ref_solute):
+            return
+        out_lines.append(_make_ter_line(ref_solute[idx]))
+        inserted += 1
+
+    for i, line in enumerate(tgt_lines):
+        rn = _recname(line)
+        if rn == "TER":
+            continue
+        if rn in ("ATOM", "HETATM"):
+            sol_idx = line_to_solute_idx[i]
+            if sol_idx is None:
+                if active is not None:
+                    _maybe_ter(active)
+                    active = None
+                out_lines.append(_pad80(line))
+                continue
+            if active is None:
+                active = sol_idx
+            elif sol_idx != active:
+                _maybe_ter(active)
+                active = sol_idx
+            out_lines.append(
+                _apply_ref_residue_fields(line, ref_solute[sol_idx])
+                if sol_idx < n_map else _pad80(line)
+            )
+            continue
+        if active is not None:
+            _maybe_ter(active)
+            active = None
+        out_lines.append(_pad80(line))
+
+    if active is not None:
+        _maybe_ter(active)
+
+    out_pdb = Path(out_pdb)
+    tmp = out_pdb.with_suffix(out_pdb.suffix + ".tmp")
+    tmp.write_text("".join(out_lines), encoding="utf-8")
+    os.replace(tmp, out_pdb)
+
+    return {
+        "ref_solute": len(ref_solute),
+        "tgt_solute": tgt_n,
+        "mapped": n_map,
+        "inserted_TER": inserted,
+    }
+
+
+# -----------------------------------------------------------------------------
+# Mask helpers for MMPBSA / restraintmask
+# -----------------------------------------------------------------------------
+
+def input_solute_residues(structure_path: str | Path) -> list[dict]:
+    """Solute identities in LEaP input order (PDB order, or prepare's CIF conversion)."""
+    path = Path(structure_path)
+    if path.suffix.lower() in {".cif", ".mmcif"}:
+        import gemmi
+        lines = gemmi.read_structure(str(path)).make_pdb_string().splitlines()
+    else:
+        lines = path.read_text(errors="replace").splitlines()
+    residues = []
+    previous = None
+    for line in lines:
+        if _recname(line) == "ENDMDL":
+            break
+        if _recname(line) not in {"ATOM", "HETATM"} or is_solvent(_resname(line)):
+            continue
+        key = (_chain(line), _resseq_field(line), _icode(line), _resname(line))
+        if key != previous:
+            residues.append({"chain": key[0].strip(), "name": key[3], "atoms": set()})
+            previous = key
+        residues[-1]["atoms"].add(line[12:16].strip())
+    return residues
+
+
+def topology_residue_chains(topology, reference: str | Path) -> dict[int, str]:
+    """Map final non-solvent residue indices to source chains, checking identities.
+
+    LEaP moves crystal waters and appends bulk solvent/ions, while preserving
+    solute order. Solvent chain prefixes cannot be recovered by that rule.
+    """
+    source = input_solute_residues(reference)
+    final = [r for r in topology.residues if not is_solvent(r.name)]
+    if len(source) != len(final):
+        raise ValueError("Input/topology solute residue count differs; cannot map chain identities")
+    chains = {}
+    for original, residue in zip(source, final):
+        names = {atom.name for atom in residue.atoms}
+        # LEaP can supply hydrogens and terminal atoms, but cannot remove or
+        # rename input heavy atoms without invalidating this correspondence.
+        heavy = {name for name in original["atoms"] if not name.lstrip("0123456789").startswith("H")}
+        compatible = original["name"] == residue.name or (
+            original["name"] == "HIS" and residue.name in {"HID", "HIE", "HIP"})
+        if not compatible or not heavy.issubset(names):
+            raise ValueError(f"Input/topology residue identity differs at {residue.idx + 1}; "
+                             "cannot map chain identities")
+        chains[residue.idx + 1] = original["chain"]
+    return chains
+
+def chain_solute_counts(structure_path: str | Path,
+                        solvent_set: Set[str] = SOLVENT_DEFAULT) -> "OrderedDict[str, int]":
+    """{chain_id: number of non-solvent residues} for the first model, in order of
+    first appearance; chains holding only solvent are left out. This is the
+    residue numbering of the complex after ante-MMPBSA strips the solvent."""
+    p = Path(structure_path)
+    if p.suffix.lower() in (".cif", ".mmcif"):
+        from Bio.PDB import MMCIFParser
+        parser = MMCIFParser(QUIET=True)
+    else:
+        from Bio.PDB import PDBParser
+        parser = PDBParser(QUIET=True)
+    structure = parser.get_structure("structure", str(p))
+    counts: "OrderedDict[str, int]" = OrderedDict()
+    for model in structure:
+        for chain in model:
+            n = len({r.id for r in chain if not is_solvent(r.get_resname().strip(), solvent_set)})
+            if n:
+                counts[chain.id] = counts.get(chain.id, 0) + n
+        break
+    return counts
+
+
+def derive_mmpbsa_masks(
+    structure_path: str | Path,
+    receptor_chains: Optional[List[str]] = None,
+    ligand_chains: Optional[List[str]] = None,
+    receptor_extra_resnames: Optional[List[str]] = None,
+    *, topology=None, strip_mask: str | None = None,
+) -> Dict[str, str]:
+    """Residue masks for the solvent-stripped complex, built from the residue
+    range each chain actually occupies.
+
+    If receptor/ligand chains are unspecified, the FIRST chain is the receptor
+    and the SECOND the ligand. Chains may be listed in any order and need not be
+    contiguous; a chain named in both lists, or absent from the structure, is an
+    error.
+    """
+    residues = input_solute_residues(structure_path)
+    counts = OrderedDict()
+    for residue in residues:
+        counts[residue["chain"]] = counts.get(residue["chain"], 0) + 1
+    chain_ids = list(counts.keys())
+    if not chain_ids:
+        raise ValueError(f"No chains found in {structure_path}")
+    rc = list(receptor_chains or chain_ids[:1])
+    lc = list(ligand_chains or chain_ids[1:2])
+    if not lc:
+        raise ValueError(
+            f"Cannot derive ligand mask: structure has only {len(chain_ids)} "
+            f"chain(s) and `ligand_chains` was not specified. Set "
+            f"`mmpbsa.ligand_chains` explicitly in system.yaml."
+        )
+    if not rc:
+        raise ValueError(
+            "Cannot derive receptor mask: `receptor_chains` is empty."
+        )
+    unknown = [c for c in rc + lc if c not in counts]
+    if unknown:
+        raise ValueError(f"mmpbsa chain(s) {unknown} not among the solute chains {chain_ids} "
+                         f"of {structure_path}")
+    both = sorted(set(rc) & set(lc))
+    if both:
+        raise ValueError(f"chain(s) {both} are listed as both receptor and ligand")
+
+    if topology is None:
+        layout = [(i, r["chain"], r["name"]) for i, r in enumerate(residues, 1)]
+    else:
+        from parmed.amber.mask import AmberMask
+        chains = topology_residue_chains(topology, structure_path)
+        stripped = AmberMask(topology, strip_mask or ":WAT,HOH,Na+,Cl-").Selection()
+        layout = []
+        for residue in topology.residues:
+            flags = [bool(stripped[a.idx]) for a in residue.atoms]
+            if any(flags) and not all(flags):
+                raise ValueError(f"MM/PBSA strip mask removes part of residue {residue.idx + 1}; "
+                                 "partial residue stripping is unsupported")
+            if all(flags):
+                continue
+            if residue.idx + 1 not in chains:
+                raise ValueError(f"MM/PBSA strip mask retains unmapped solvent/ion residue {residue.idx + 1}")
+            layout.append((len(layout) + 1, chains[residue.idx + 1], residue.name))
+
+    receptor_indices = [i for i, ch, name in layout if ch in rc or name in (receptor_extra_resnames or [])]
+    ligand_indices = [i for i, ch, name in layout if ch in lc]
+    if set(receptor_indices) & set(ligand_indices):
+        raise ValueError("MM/PBSA receptor and ligand selections overlap")
+    if not receptor_indices or not ligand_indices:
+        raise ValueError("MM/PBSA stripping leaves an empty receptor or ligand")
+    if set(receptor_indices) | set(ligand_indices) != {i for i, _, _ in layout}:
+        raise ValueError("MM/PBSA receptor and ligand must cover every retained residue")
+
+    def _mask(indices):
+        ranges = []
+        for index in indices:
+            if ranges and index == ranges[-1][1] + 1:
+                ranges[-1][1] = index
+            else:
+                ranges.append([index, index])
+        return ":" + ",".join(f"{start}-{end}" for start, end in ranges)
+
+    return {
+        "receptor_max": max(receptor_indices),
+        "ligand_min": min(ligand_indices),
+        "ligand_max": max(ligand_indices),
+        "receptor_mask": _mask(receptor_indices),
+        "ligand_mask": _mask(ligand_indices),
+        "n_solute_residues": len(layout),
+    }

@@ -1,0 +1,298 @@
+# Changelog
+
+All notable changes to this project will be documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
+to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Agent workflow
+
+- Rename the entry skill to `md-flow`, scoped to enzyme–substrate complexes;
+  preserve the supporting parameter bundle and add Claude, Codex and
+  Antigravity plugin manifests without enabling an MCP server.
+- Add trajectory analysis, native-frame sampling and reproducible HTML/Markdown
+  report entrypoints, with explicit analysis windows, atom selections and
+  chemistry-specific NAC definitions and a report-writing template.
+- Pass `submit --to` through to generated jobs and restrict preflight checks to
+  the requested stage range; reject reversed stage ranges.
+
+### Changed (breaking)
+
+- **Default procedure.** Stages are now prepare → minimize → equilibrate →
+  rest_pr → pre_pr → production → mmpbsa. rest_pr holds the configured
+  restraints at full strength without positional restraints (50 ns); pre_pr
+  releases them in 7 rungs that scale every force constant (1.0 → 0.01, ~10 ns);
+  both are skipped when no restraints are configured. Production defaults to
+  200 ns in 20 segments and is **unrestrained** (`md.production.restraints: true`
+  restores the old behaviour); rest_pr, pre_pr and production take
+  `equilibrate.temp_final` unless `temp` is set.
+- **Replicas.** `replicas` (default 3) share `a_top/` and run in `repNN/`, also
+  when there is one. `run`, `status`, `submit` and each stage command take
+  `--replica N`; `submit` writes one job script per replica.
+- **Directories** are `a_top, b_min, c_eq, d_rest_pr, e_pre_pr, f_pr, g_mmpbsa`
+  (production was `d_pr`, MM/PBSA `e_mmpbsa`); multi-segment production is
+  numbered `md1..mdN`; restraint traces are written per segment
+  (`md3_dist.dat`).
+- **MM/PBSA frames** default to every frame of the production trajectory
+  (`startframe: 1`, `endframe: null`).
+- Defaults: minimisation `maxcyc` 500 for both stages (was 200; the aim is to
+  remove clashes before the restrained heat-up), equilibration
+  `keep_trajectories: true` (was false) and `ntwx: 5000` (was 50000, i.e. ~100
+  instead of ~10 frames over the default 1 ns).
+
+- **Releases** are GitHub Releases built from a `v*` tag that matches
+  `mdflow.__version__` and has a CHANGELOG section, after the tests pass and the
+  built wheel is installed and run. Nothing is published to PyPI, where the name
+  `mdflow` belongs to another project.
+
+### Fixed
+
+- **`forcefield.water` alone built a mixed model.** The box, the water frcmod and the ion
+  frcmod stayed OPC's, so `water: tip3p` solvated in an OPC box with TIP3P templates and no
+  error. A water model other than `opc` now needs `water_box`, `water_frcmod` and
+  `ions_frcmod` set too; the configuration does not load otherwise.
+- **Packaging.** `license = "MIT"` with `license-files` (the table form and the licence
+  classifier are deprecated in setuptools, `setuptools>=77`); `authors` has the name only;
+  `__version__` is `0.2.0.dev0` until the release, so run records no longer say 0.1.0.
+- **Restrained stages no longer wrap what they save (`iwrap=0`).** sander computes an NMR
+  restraint distance from the raw coordinates, so restrained molecules saved in different
+  periodic images pulled each other across the box (seen once, in a restrained equilibration
+  of a protein, a ligand and two Mg ions). The eq stages, rest_pr, pre_pr and a production with
+  `restraints: true` use `iwrap=0`; stages without NMR restraints keep `iwrap=1`. Image
+  the trajectory with cpptraj `autoimage` before analysing it.
+- **"Rerun with `--force`" redid everything.** `--force` applies to every stage from `--from`
+  (default prepare) to `--to`, for every replica, and only `mdflow run` has it, so the advice
+  in the refusals (changed inputs, another MM/PBSA method, another start) led to a rebuilt
+  topology and rerun MD. They now name `mdflow run --from STAGE --to STAGE --force`.
+- **The equilibration gate stopped runs whose box had settled.** It required every NPT
+  stage's printed density to lie in 0.95–1.10 g/cm³ with a spread below 0.03, so the
+  initial compression of the box (0.90–0.94 g/cm³ in the first NPT stages of three real
+  runs) rejected them although the last stage was at 1.04 g/cm³ and steady; extending the
+  equilibration could not help. At the default `ntpr` a stage also printed one density
+  sample, so the "average" was that sample. The density criterion is removed, together
+  with `md.gate.density_min`, `density_max` and `density_spread`; the other criteria are
+  untouched. A stopped run resumes with the same `mdflow run`; its equilibration is kept.
+- **Heating without restraints.** The NVT heat-up wrote `nmropt=0` when no
+  distance or angle restraint was configured, so AMBER never read the
+  `&wt TYPE='TEMP0'` ramp and the thermostat went to its final temperature at once
+  (on a test system the temperature was ~270 K after 40 steps instead of rising
+  along 100 → 300 K). The input now always has `nmropt=1`; `DISANG`, `DUMPAVE` and
+  the `DUMPFREQ` weight are written only with restraints.
+- **MM/PBSA results are reused only for the inputs they were made with.** A rerun
+  now compares the `mmpbsa` settings, the topology and the trajectory (size and
+  mtime) with `g_mmpbsa/mmpbsa_inputs.json` and stops with a request for `--force`
+  when they differ; before, only a GB/PB switch was caught. Results without that
+  record are reused as before.
+- `md.minimize.stage1.ibelly` is honoured (the template wrote `ibelly=1`).
+- Two custom prep/frcmod files with the same file name (from different
+  directories) are an error; they overwrote each other in `a_top/`.
+- The MCP tool `render_submit_script` passes `replica` on (it returned a script
+  that ran every replica).
+- **A TER inside a chain.** For a PDB input in which one chain's hetero groups or
+  waters follow another chain (`ATOM A, TER, ATOM B, TER, HETATM … A`), a second TER
+  pass that counted residues per chain put a TER after the first residue of chain B;
+  tleap capped it as a terminus and reported no error. That pass is removed: TER
+  records follow the input's chain ends, numbering gaps and TER records.
+- **A salt ion listed before a ligand shifted the positional-restraint mask.** tleap
+  keeps the input order of everything but the water, so `:1-N` covered the ion and
+  left the ligand free, and the gate passed. `equilibrate` now stops and names the
+  residue; list such ions after the ligand, or drop them.
+- `mmpbsa.decomp: []` is an error at load (it ended in an `IndexError` after the
+  two ante-MMPBSA runs).
+- The submit-script preflight also checks `ambpdb`, `cpptraj` and `mpirun`, and
+  `gate.json` says when the RMSD is missing because cpptraj is not on `PATH`.
+- `input.ligand_resnames` was written by `mdflow init` and documented, but nothing
+  reads it. `init` no longer writes it; files that contain it still load.
+- Documentation: Blackwell kernels come with pmemd 26 (the README said 25); the
+  engine order and the constant barostat in `run_md.md`; the intermediate names in
+  `prepare_system.md`; TORQUE and SLURM in the scheduler lists; the frames the
+  gate counts.
+- **Partial runs were taken as finished.** A stage now counts as finished only when
+  its `.out` ends with pmemd's `Total wall time` block and its restart is non-empty
+  (pmemd rewrites the restart every `ntwr` steps while running). `minimize`,
+  `equilibrate` and `production` resume at the first unfinished stage or segment.
+- **Finished stages were reused after the inputs changed.** Before building on a
+  finished stage, its `.in` and `disang.rst` are compared with what the current
+  `system.yaml` renders; a difference stops the run and asks for `--force`.
+- **Production segments were joined in string order** (`md10` before `md2`) and
+  without cpptraj only the last segment became `md.nc`. Segments are now joined in
+  order through a temporary file, and a missing cpptraj is an error.
+- **A failed `prepare` left a solvated, ion-free `complex.parm7`** that the next run
+  accepted. Intermediates are `solvated.*` / `ionized.*`; tleap must report
+  `Errors = 0`, and the final topology must be non-empty, neutral and contain salt
+  ions before it is renamed `complex.*` (summary in `a_top/prepare_summary.json`).
+- **`site: local` rendered a PBS script** because package defaults overwrote the
+  site profile. Precedence is now defaults < site profile < explicit `hpc:` keys;
+  the submitted command carries `-w <workdir>`.
+- **MM/PBSA masks** are built from each chain's residue range in the stripped
+  numbering; a ligand chain before the receptor no longer falls inside it.
+- **Residue identity** keeps the hetero flag / residue name, so a ligand sharing a
+  protein residue number is not merged with it.
+- **A missing `custom_prep`/`custom_frcmod` is an error**; an entry already inside
+  `a_top/` is used in place.
+- **MM/PBSA results of another method were reused**: switching `mmpbsa.method`
+  now stops and asks for `--force` instead of returning the old results.
+- **`md.engine` and `mmpbsa.method` are checked when the configuration is loaded**,
+  so a typo no longer runs pmemd or fails only after production.
+- **A site with `ngpus: 0` exports `MDFLOW_FORCE_CPU=1`**, so every stage runs the
+  `pmemd.MPI` that the preflight checked.
+- **`mdflow init` wrote an 11 ns single-segment production** that overrode the
+  200 ns default; the template now carries the default.
+- **With AmberTools installed into the environment (conda-forge), `prepare` failed
+  with `No module named 'parmed'`**: AMBERHOME is then the environment itself, and
+  evicting AMBER's parmed removed the environment's own site-packages.
+- **sander runs were never counted as finished**: the completion check knew only
+  pmemd's `Total wall time`; sander's timing block ends with `Run   done at`.
+- **Rerunning MM/PBSA failed** (`--force`, or after a failed pass) because
+  `ante-MMPBSA.py` will not overwrite the stripped topologies of the previous run;
+  they are now rebuilt, also with the radii of the current method.
+- **An interrupted MM/PBSA rerun counted as finished**: the previous run's
+  `RESULTS_MMPBSA.dat` stayed next to a mix of old and new per-pass files. A run
+  now removes them before it starts.
+- **Unknown configuration keys are rejected** with the closest valid name.
+- **Chain prefixes in restraint selectors are checked** against the input
+  structure instead of being ignored.
+
+- **`equilibrate` restrained the solvent whenever the input carried crystal
+  waters.** The positional-restraint mask is built from
+  `restraint_mask_template` as `:1-{n_solute_residues} & !@H=`, but the count
+  came from `pdb.total_residue_count()`, which counts every residue in
+  `a_top/complex.cif` including water and ions. A 233-residue protein plus one
+  ligand plus 91 crystal waters produced `:1-325`, holding the waters and, after
+  tleap renumbering, 47 Na+, 43 Cl- and one bulk water in place through the whole
+  equilibration. Added `pdb.solute_residue_count()`, which skips
+  `DEFAULT_SOLVENT_RESNAMES`, and `equilibrate` now uses it and prints the mask it
+  derived. A solute-only input is unaffected.
+- **`DUMPAVE` was set without `DUMPFREQ`, so no restraint trace was ever
+  written.** Every `eq_nvt` / `eq_npt` / `pr` input named a `dist.dat` that AMBER
+  never created, because the dump is triggered by a `&wt type='DUMPFREQ'` weight
+  change. The templates now emit one, controlled by a `dumpfreq` key that defaults
+  to the stage's `ntwx`.
+- **`MDFLOW_FORCE_CPU` silently selected the SERIAL `pmemd`.** `_engine()` now
+  honours `MDFLOW_MPI_NP` on the CPU path and returns
+  `mpirun -np N pmemd.MPI`, matching what `minimize` has always done.
+  `production` imported its own duplicate copy of the engine logic; it now shares
+  `equilibrate._engine()` so the two cannot drift.
+
+### Added
+
+- **Two skill sections.** A check list for the protein before `prepare` (histidine, alternate
+  locations, chain breaks and caps, disulfides, waters, ions; `prepare_system.md`) and three
+  tested cpptraj checks (imaging, counting frames that meet a distance and angle criterion,
+  whether a restrained window was held; `pitfalls.md`). The README has a "known limits" section.
+- **Equilibration gate.** Before rest_pr, pre_pr and production the equilibration
+  is measured from its own files and the run stops if a criterion fails: the
+  positional-restraint mask actually used, the final temperature (within 15 K of
+  `temp_final`), solute CA
+  RMSD from the minimised structure (< 2 Å), net charge, that every configured
+  restraint was emitted and traced, and at least 50 trajectory frames. Bounds are
+  set under `md.gate`; results go to `c_eq/gate.json`; `mdflow gate` re-checks.
+- **`run.log` and `status.json`** in every run directory (`repNN/`, and the work directory
+  for `prepare`): one JSON event per line for the pipeline, each stage and each MD
+  segment, the gate verdict with the criteria that failed, and the failure with its stage,
+  segment and error; and the current state, rewritten at every change. A monitor can tell
+  which structure failed and where without reading pmemd output or waiting for the parent job.
+- **Poisson–Boltzmann.** `mmpbsa.method: pb` (default `gb`) with settings under
+  `mmpbsa.pb`; the output is checked for the section of the requested method.
+- **TORQUE and SLURM** site profiles (`scheduler: torque | slurm`). An unknown
+  scheduler is an error (it used to render a PBS script and run it with bash),
+  and the preflight checks only the programs the submitted run uses.
+- **`md.engine: sander`** runs AmberTools' `sander` on CPU. pmemd is distributed
+  separately from AmberTools, so a missing pmemd is now an error that says where
+  to get it rather than a fallback to a bare `pmemd`.
+- **AmberTools and GROMACS from conda-forge.** `conda-env.yml` installs both.
+  AmberTools on conda-forge is built without MPI, so MM/PBSA runs the serial
+  `MMPBSA.py` when `MMPBSA.py.MPI` or `mpirun` is missing.
+- **Seeds and run records.** `md.seed` gives every segment of every replica its
+  own fixed pmemd seed; each stage directory gets a `run_record.jsonl` with the
+  engine, the seed actually used and the sha256 of every input of each segment.
+- **`prepare` is not reused after its inputs change**: forcefield and solvent
+  settings and input/custom file hashes are stored in `prepare_summary.json`.
+- **Three-atom angle restraints.** `restraints.emit_disang` accepts 2 atoms
+  (distance, Angstrom) or 3 atoms (angle about the middle atom, degrees), both
+  through AMBER's `iat`. `minimize` / `equilibrate` / `production` share the
+  emitter, so no further plumbing is needed, and a release ladder that rescales
+  `rk2`/`rk3` textually keeps working.
+
+  This exists because encoding an angle as a 1-3 distance is not equivalent when
+  the 1-3 leg is itself being sampled: the conversion must fix that length, so the
+  effective angle window drifts with it, and the cheapest way to satisfy a 1-3
+  floor is to lengthen the distance rather than open the angle. See the README.
+- **`md.equilibrate.keep_trajectories`** (default `true`). `false` deletes
+  `c_eq/md*.nc` after the stage, since only the final restart feeds the pipeline.
+- **`loadOff` support in the tleap templates.** A `custom_prep` entry ending in
+  `.lib` or `.off` is now loaded with `loadOff` rather than `loadAmberPrep`, which
+  is what a modified *residue* (head/tail connect records, e.g. an acyl-cysteine)
+  needs; a `.mol2` still goes through `loadmol2`.
+- Minimisation report: whether each stage converged or stopped at `maxcyc`, with
+  final RMS/GMAX (`b_min/min_summary.json`).
+- **`skills/mdflow-parameters/`**, a second skill bundle for a ligand, cofactor or
+  modified residue that tleap does not know: check GAFF2 coverage first, derive
+  geometry, RESP charges and bonded terms from one conformer ensemble only when
+  GAFF2 is measurably wrong, validate the deployed file, record the choices. Install
+  both bundles with `cp -r skills/* ~/.claude/skills/`.
+- `skills/mdflow/pitfalls.md` and additions to `prepare_system.md` (input
+  requirements), `distance_restraints.md` (proton transfers restrained by
+  distances only, restraining a specific water) and `run_md.md` (GPU preflight,
+  verification).
+- `skills/mdflow/restraint_recipes.md`: which coordinates to restrain for each
+  reaction type (carbonyl addition, SN2-like and in-line phosphoryl transfer,
+  proton and hydride transfer, concerted Claisen, aromatic attack, decarboxylation),
+  why published NAC criteria are classification thresholds and not restraint
+  targets, element and species differences, and AMBER notes for ring-centre and
+  torsion restraints.
+
+## [0.1.0] — 2026-05-12 (initial)
+
+First public-ready release.
+
+### Added
+
+- 5-stage MD + MM/PBSA pipeline (`a_top → b_min → c_eq → d_pr → e_mmpbsa`) driven
+  by a single `system.yaml`.
+- Click-based CLI: `mdflow {init, prepare, minimize, equilibrate, production,
+  mmpbsa, run, status, submit}`.
+- stdio MCP server (`mdflow-mcp`): exposes pipeline stages as Claude Code
+  tools. All long-running stages run on a worker thread via
+  `asyncio.to_thread`; subprocess output is redirected to `stderr` so the
+  JSON-RPC frame on stdout is never corrupted.
+- HPC abstraction: bundled `local` / `pbs` / `uge` generic site profiles plus
+  optional `extra_env: {KEY: VAL}` for cluster-local `LD_LIBRARY_PATH` etc.
+- Two worked examples shipped under `examples/`:
+  - `1ubq_protein/` (PDB 1UBQ) — install-verification, protein-only.
+  - `trypsin_benzamidine/` (PDB 3PTB) — full protein–ligand MM/PBSA with
+    GAFF2 + AM1-BCC ligand prep (`prepare_input.py` + `prepare_ligand.sh`).
+- Skill bundle at `skills/mdflow/` — drop-in for Claude Code
+  (`cp -r skills/mdflow ~/.claude/skills/`).
+- GitHub Actions:
+  - `ci.yml` — pytest matrix (3.10/3.11/3.12) + sdist+wheel build +
+    twine metadata check + ruff lint.
+  - `release.yml` — tag-triggered PyPI publish via OIDC Trusted Publishing.
+
+### Tested
+
+End-to-end (`a_top → e_mmpbsa`) verified on Linux with AmberTools 25 + pmemd 24,
+both CPU and GPU (Ampere CC 8.6 + Ada Lovelace CC 8.9), on a 2-chain AlphaFold3
+protein and on the bundled `examples/trypsin_benzamidine/` (PDB 3PTB) recipe.
+
+21 cluster-less unit tests cover: PDB / CIF parsing, TER reinsertion, MMPBSA
+mask derivation, restraint emitter, site profile precedence, pipeline guards
+(0-byte rst7 filter, `--from production` without c_eq, `--from minimize`
+without prepare), `_normalize_ions_and_water` idempotency, `_evict_amber_parmed`
+no-op when `$AMBERHOME` unset, CLI `init` + `--with-cofactor` integration.
+
+### Known limitations
+
+- AMBER 24 ships a `parmed` that requires `numpy.compat` (removed in numpy 2.x).
+  The package evicts AMBER 24's parmed from `sys.path` automatically when a
+  conda-env parmed is present. AmberTools 25 ships a working parmed and
+  `mpi4py`, so the eviction is a no-op there.
+- pmemd 24 builds against CUDA 12.4 lack Blackwell (CC 12.0) kernels;
+  `pmemd.cuda_SPFP` fails on Blackwell GPUs until pmemd is rebuilt with
+  CUDA ≥ 12.8 and `sm_120` enabled, or `pmemd 26+` is used.
+- MM/PBSA is canonically AMBER-native; CHARMM force fields and GROMACS-driven
+  MD are explicitly out of scope (use OpenMM via the `molecular-dynamics`
+  skill or `gmx_MMPBSA` instead — see README).
+
+[0.1.0]: https://github.com/t-0hmura/mdflow/releases/tag/v0.1.0

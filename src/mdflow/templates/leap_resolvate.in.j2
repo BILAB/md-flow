@@ -1,0 +1,30 @@
+source leaprc.protein.{{ ff_protein }}
+source leaprc.water.{{ ff_water }}
+source leaprc.{{ ff_general }}
+
+loadAmberParams {{ water_frcmod }}
+loadAmberParams {{ ions_frcmod }}
+
+{% for atype in extra_atom_types -%}
+addAtomTypes { { {{ atype }} } }
+{% endfor -%}
+{% for prep in custom_prep -%}
+{% if prep.endswith('.mol2') -%}
+{{ prep.rsplit('.', 1)[0] }} = loadmol2 {{ prep }}
+{% elif prep.endswith('.lib') or prep.endswith('.off') -%}
+loadOff {{ prep }}
+{% else -%}
+loadAmberPrep {{ prep }}
+{% endif -%}
+{% endfor -%}
+{% for fr in custom_frcmod -%}
+loadAmberParams {{ fr }}
+{% endfor %}
+mol = loadPDB {{ pdb_in }}
+
+setBox mol centers
+charge mol
+
+saveAmberParm mol {{ parm_out }} {{ rst_out }}
+savePDB mol {{ pdb_out }}
+quit

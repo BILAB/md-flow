@@ -1,0 +1,466 @@
+# mdflow
+
+AMBER molecular dynamics for enzyme–substrate complexes, with trajectory
+analysis, MM/PBSA, native-frame snapshot sampling, and reproducible reports.
+The public agent skill is **md-flow**; the Python package and CLI are `mdflow`.
+Structure prediction and docking belong to the separate **enzyme-rx-pair** skill.
+MD uses `system.yaml`; analysis uses an explicit `analysis.yaml` with atom masks,
+trajectory windows, and chemistry-specific criteria.
+
+## install (editable)
+
+```bash
+git clone https://github.com/t-0hmura/mdflow
+cd mdflow
+conda env create -n mdflow -f conda-env.yml   # AmberTools + GROMACS from conda-forge
+conda activate mdflow
+pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optional
+```
+
+`conda-env.yml` installs AmberTools (tleap, antechamber, cpptraj, sander,
+MMPBSA.py) and GROMACS (`gmx`, used by `prepare` to place ions).
+
+**pmemd is not on conda.** It is distributed separately from AmberTools (free
+for non-commercial use, <https://ambermd.org/GetAmber.php>); install it and
+source its `amber.sh`. Without it, mdflow stops and says so. `md.engine: sander`
+runs AmberTools' `sander` on CPU instead — much slower, for tests and small
+systems.
+
+conda-forge builds AmberTools without MPI, so MM/PBSA runs the serial
+`MMPBSA.py` by default. An AmberTools build with `MMPBSA.py.MPI` (and `mpirun`)
+earlier on `PATH`, such as a cluster install, is used instead:
+
+```bash
+source /path/to/ambertools/amber.sh   # optional: AmberTools with MMPBSA.py.MPI
+source /path/to/pmemd/amber.sh        # pmemd, pmemd.cuda_SPFP, pmemd.MPI
+export GMX=/path/to/gromacs/bin/gmx   # optional: another gmx
+```
+
+### picking AMBER versions
+
+- **Use the newest AmberTools and pmemd available** in your environment.
+  pmemd follows a 2-year release cadence (AmberTools 25 + pmemd 24,
+  AmberTools 26 + pmemd 26, …). If `pmemd 26` (or newer) is on your cluster,
+  use that — it is the cleanest path. AmberTools 24 ships a `parmed` that
+  breaks under numpy 2.x; AmberTools 25 fixes this and ships `mpi4py`
+  inside `<AMBERHOME>/miniconda/`.
+- **Blackwell GPUs (compute capability 12.0)** need a pmemd built with `sm_120`
+  kernels (CUDA ≥ 12.8; how to check is under "engine selection" below). Three options:
+  1. **Use the newest available pmemd** (pmemd 26+ ships Blackwell kernels).
+  2. **Rebuild pmemd from source** using your cluster's AMBER source tree (or
+     <https://ambermd.org/GetAmber.php>) with
+     `-DCMAKE_CUDA_ARCHITECTURES="80;86;89;90;120-real"` against CUDA ≥ 12.8
+     and driver ≥ 565. Validate against a short CPU trajectory before
+     trusting paper-grade numbers; pmemd is non-free under the AMBER
+     consortium license, so do not redistribute the rebuilt binary.
+  3. **Run on a CC 8.x / 9.x GPU** (Ampere / Ada Lovelace / Hopper) with the
+     stock pmemd build, or set `MDFLOW_FORCE_CPU=1` for short test runs.
+
+## quickstart
+
+```bash
+mdflow init mysys                 # writes mysys/system.yaml
+cp my_complex.cif mysys/complex.cif  # drop your structure
+mdflow run -c mysys/system.yaml --to production  # MD for every replica
+mdflow status -c mysys/system.yaml
+```
+
+The default protocol is minimize → equilibrate → rest_pr (50 ns at full
+restraint strength) → pre_pr (release ladder, ~10 ns) → production (200 ns,
+unrestrained), for 3 independent replicas built from one topology. rest_pr and
+pre_pr run only when restraints are configured. Each stage starts from the
+previous stage's final restart.
+
+**Equilibration gate.** Before rest_pr, pre_pr, and production, the finished
+equilibration is checked from its own files: the positional-restraint mask that
+was used, the final temperature (within 15 K of `temp_final`), the solute CA RMSD
+from the minimized structure (< 2 Å), the net charge, that every restraint was
+written and traced, and that at least 50 frames were saved over the NPT stages. If one criterion
+fails, the run stops; `c_eq/gate.json` lists every criterion. Change the bounds under `md.gate` (keys
+in `defaults.py`), re-check with `mdflow gate -c system.yaml`, or set
+`md.gate.enabled: false`.
+
+**Resuming.** MD stages require completed native output and a restart;
+production also checks the final step, trajectory atom/frame counts, finite
+coordinates and native time sequence. Re-running the same command continues
+at the first unfinished segment. Reuse requires matching rendered inputs and
+restraints, plus recorded topology and predecessor-restart hashes that match
+the current files. Missing provenance or a mismatch stops with a stage-specific
+rerun instruction. This also applies to prerequisites before `--from`.
+Use `mdflow run --from STAGE --to STAGE --force` to redo one stage; a bare
+`--force` redoes every stage from prepare for every replica. Forced runs save
+old outputs separately and leave an incomplete marker until successful
+completion, so an interrupted run cannot silently reuse old later segments.
+
+**Watching a run.** Each run directory (`repNN/`, and the work directory for `prepare`)
+holds two files that a monitor can read without parsing pmemd output. `run.log`
+has one JSON object appended per line: `ts`, `event`, `stage`, `segment`, and the fields of
+the event (`pipeline_start`, `stage_start`, `segment_start`, `segment_done`,
+`stage_done`, `stage_skipped`, `gate`, `failed`, `pipeline_done`). `status.json` is
+rewritten at every change: `state` (`running`, `failed`, or `done`), `stage`, `segment`,
+`updated`, `host`, `pid`, and, for a failure, `error` (its type and message). A replica
+that fails shows in its own directory's files only, so
+`jq -r '[input_filename, .state, .stage, .segment] | @tsv' rep*/status.json` lists every
+replica at once; a rejected gate is `stage: gate` with the criteria and their reasons in
+`run.log`. A run killed from outside (walltime, node loss) cannot write `failed`: its
+`status.json` says `running` with an old `updated` and no process `pid` on `host`.
+mdflow makes no control decisions based on these files, and failing to write them only emits a warning.
+
+For a working starting point, see [`examples/`](examples/) — both an
+install-verification system (`1ubq_protein/`, ubiquitin / protein-only)
+and a real protein–ligand workflow (`trypsin_benzamidine/`, GAFF2 +
+ABCG2 ligand prep) ship with the package.
+
+## file layout
+
+```
+mysys/
+├── system.yaml              # config (input, force field, MD, MMPBSA, HPC)
+├── complex.cif              # your structure
+├── a_top/                   # tleap solvate + ions (shared by all replicas)
+├── rep01/ … rep03/          # one directory per replica
+│   ├── b_min/               # 2-stage minimization
+│   ├── c_eq/                # NVT heat + descending positional-restraint NPT
+│   ├── d_rest_pr/           # restraints at full strength, no positional restraints
+│   ├── e_pre_pr/            # release ladder (restraint force constants scaled down)
+│   ├── f_pr/                # production MD, segments md1..mdN joined into md.nc
+│   └── g_mmpbsa/            # ante-MMPBSA + per-residue + pairwise decomp
+└── submit_mdflow_r01.sh …   # one submit script per replica (mdflow submit)
+```
+
+Every MD stage directory has a `run_record.jsonl`: per segment, the engine and
+its arguments, the seed pmemd used, and the SHA-256 hashes of the input, topology,
+starting coordinates, and restraint files. Set `md.seed` for fixed per-segment
+seeds (replica, stage, and segment each get their own); otherwise pmemd draws one.
+
+## config minimum
+
+```yaml
+input: { pdb: complex.cif }
+forcefield: { protein: ff19SB, water: opc, general: gaff2 }
+mmpbsa:
+  receptor_chains: [A]
+  ligand_chains: [B]
+  method: gb             # or pb (Poisson-Boltzmann; settings under mmpbsa.pb)
+hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own profile YAML
+```
+
+A `forcefield.water` other than `opc` also needs `water_box`, `water_frcmod`, and
+`ions_frcmod` (TIP3P: `TIP3PBOX`, `frcmod.tip3p`, `frcmod.ionsjc_tip3p`); mdflow stops at
+load time otherwise, since the box and the ion parameters would still be OPC's.
+
+### `input.pdb` must be the SOLUTE
+
+`prepare` copies `input.pdb` to `a_top/complex.cif`, and the `equilibrate` stage
+sizes its positional-restraint mask from that file as
+`:1-{n_solute_residues} & !@H=`. The count comes from
+`pdb.solute_residue_count()`, which skips water and the salt ions (`Na+`, `Cl-`,
+`K+`; the residue names are in `defaults.py`), so crystal waters carried in the
+input do **not** end up restrained, while other ions such as Mg²⁺ count as
+solute. The mask needs the solute residues first in the topology: tleap moves
+the water behind them but keeps the input order of everything else. A salt ion
+(`NA`, `CL`, `K`) listed before a ligand in the input would therefore sit inside
+the mask and push the ligand out of it, so `equilibrate` stops with an error
+naming that residue; list such ions after the ligand, or drop them.
+
+Check it once per system — the stage prints the mask it derived, `c_eq/md1.in`
+records what was used, and the equilibration gate compares the two:
+
+```console
+$ grep restraintmask rep01/c_eq/md1.in
+  ntr=1, restraintmask=':1-234 & !@H=', restraint_wt=10.0,
+```
+
+### restraints: two atoms give a distance, three give an angle
+
+```yaml
+restraints:
+  distance:
+    - atoms: [":11@OG", ":234@PG"]          # 2 atoms -> distance, Angstrom
+      r1: 0.0
+      r2: 0.5
+      r3: 3.3
+      r4: 8.0
+      k: 10.0                               # kcal/mol/A^2
+      comment: forming bond
+    - atoms: [":453@O44", ":453@C66", ":453@CAH"]   # 3 atoms -> ANGLE about the middle one
+      r1: 0.0                               # r1..r4 in DEGREES
+      r2: 85.0
+      r3: 135.0
+      r4: 180.0
+      k: 100.0                              # kcal/mol/rad^2  (AMBER uses k*dtheta^2, no 1/2)
+      comment: Buergi-Dunitz window
+```
+
+Both forms go into the same `disang.rst` and are applied by `minimize`,
+`equilibrate`, `rest_pr`, and `pre_pr` (and by `production` with
+`md.production.restraints: true`).
+
+**Do not encode an angle as a 1–3 distance.** The law-of-cosines conversion has to
+assume fixed lengths for the two angle-defining legs, so the angle window drifts with the
+distance being sampled: an 85–135° window converted at r = 3.6 Å (with a 1.239 Å
+C=O) becomes 94–156° at r = 3.40 Å and 78–123° at r = 3.76 Å. It also leaves
+an escape route — holding the angle at 75° and letting r grow to 3.83 Å
+satisfies the 1–3 floor equally well — so tightening the surrogate drives the
+*distance* out instead of fixing the angle. This was observed in production use before the
+three-atom form was added.
+
+### equilibration options worth knowing
+
+| key (under `md.equilibrate`) | default | why you might change it |
+|---|---|---|
+| `keep_trajectories` | `true` | `false` deletes `c_eq/md*.nc` after the stage. Keep them to inspect the equilibration or to re-measure a restrained coordinate afterwards. |
+| `ntwx` | 5000 | 10 ps/frame, about 100 frames over the default 1 ns equilibration. |
+| `dumpfreq` | `ntwx` | Steps between restraint-trace records (`<segment>_dist.dat`). AMBER writes the `DUMPAVE` file **only** when a `DUMPFREQ` weight change is present, so this is what makes the restraint trace exist. |
+
+## scope: AMBER force fields only
+
+This package targets the **AMBER force-field family** (`ff19SB` for protein,
+`GAFF2` / ABCG2 by default for ligand, `OPC` water) driven by `pmemd` and
+analyzed with `MMPBSA.py`. GROMACS and CHARMM are intentionally not
+wrapped as alternative MD engines — MM/PBSA is canonically AMBER-native and
+adding a second engine would double the template / restraint / topology
+surface for marginal gain.
+
+RESP and AM1-BCC remain available when requested. Use GAFF2/RESP, or the
+documented GAFF/AM1-BCC combination with `forcefield.general: gaff`; keep
+each model's charges, typing, and bonded parameters together. PySCF can supply
+the HF/ESP calculation for RESP, followed by AmberTools `resp`; matching the
+surface grid and validating its export are required before claiming backend
+equivalence. See `skills/md-flow/forcefield_setup.md` for the preparation routes.
+
+If you need a different stack:
+
+- **CHARMM36m force field** (membrane / lipid / glycan systems) or
+  **OpenMM-driven MD** (Python-native scripting): use OpenMM directly.
+  OpenMM reads AMBER `parm7` and CHARMM `psf` through the same API, so the
+  `a_top` stage output of this package is reusable as input.
+- **GROMACS-driven MD with subsequent MM/PBSA**: use
+  [`gmx_MMPBSA`](https://pypi.org/project/gmx-MMPBSA/), which is purpose-built
+  for that pipeline.
+
+The `a_top` stage of this package (CIF/PDB → solvated, neutralized AMBER
+`parm7` + `rst7`) is the most reusable component if you only want our
+topology prep but a different MD engine downstream:
+
+```bash
+mdflow run -c system.yaml --to prepare     # a_top/complex.parm7 + complex.rst7 only
+mdflow run -c system.yaml --to equilibrate # also repNN/c_eq/md8.rst7 (last eq stage)
+```
+
+Both are plain AMBER files that any tool reading `parm7`/`rst7` takes as is.
+
+## empirical validation
+
+The current enzyme evaluation uses three systems, three independent replicas
+per system, and 10 ns unrestrained production per replica. See
+[benchmark.md](benchmark.md) for completed stages, models, tests and limits.
+The trypsin input preserves six disulfide annotations and is rejected by
+automatic preparation; it is an unsupported-bond example, not evidence of a
+correctly bonded MD calculation. Validate the actual system, force-field
+combination and protocol used for scientific conclusions.
+
+### engine selection
+
+`equilibrate`, `rest_pr`, `pre_pr`, and `production` share `equilibrate._engine()`:
+
+| condition | invocation |
+|---|---|
+| `md.engine: sander` | `mpirun -np $MDFLOW_MPI_NP sander.MPI` if it and `mpirun` are on PATH, else `sander` |
+| `MDFLOW_FORCE_CPU` set, `MDFLOW_MPI_NP` set, `pmemd.MPI` and `mpirun` on PATH | `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` |
+| `MDFLOW_FORCE_CPU` set, otherwise | `pmemd` (serial — usually not what you want) |
+| otherwise | `pmemd.cuda_SPFP`, else `pmemd.cuda` |
+
+A missing binary is an error (for pmemd, one that says where to get it).
+`minimize` runs `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` on CPU (`sander.MPI`, or
+`sander` without MPI, with `md.engine: sander`). A site profile with `ngpus: 0`
+exports `MDFLOW_FORCE_CPU=1` in the submit script.
+
+A CUDA build only runs on the architectures its kernels were compiled for. A
+build made with CUDA 12.4 has no `sm_120`, so it aborts on a Blackwell-class
+(CC 12.0) card with `no kernel image is available`; a CUDA 12.8 build carries
+`sm_120` but needs a newer glibc and its own CUDA 12.8 math libraries on
+`LD_LIBRARY_PATH`. Check `strings $(command -v pmemd.cuda_SPFP) | grep -o sm_[0-9]*`
+against the target node's `nvidia-smi --query-gpu=compute_cap`, and verify with
+`ldd` that nothing is unresolved before queueing a long run.
+
+## known limits
+
+What can still stop or mislead a run, and what to do about it.
+
+- **The gate follows the output cadence.** The restraint-trace check needs every eq stage to
+  run at least `ntwx` steps (the first trace row is written at step `ntwx`), and the 50-frame
+  check fails for `ntwx` above about 7000 with the default ladder (5000 saves 80 frames). Short test runs set
+  `md.gate.enabled: false`.
+- **The gate is judged again on every resume,** from `c_eq/md*.nc` and cpptraj; a run whose eq
+  trajectories were deleted stops there (disable the gate for that resume). The end
+  temperature is one sample, so a system of a few thousand atoms may fail it by chance; the
+  solute CA RMSD limit (2 Å) compares the final equilibration structure with the minimized one.
+- **Changing only a restraint's `comment`** changes `disang.rst`, so finished stages refuse to resume.
+- **A `bond` between residues cannot be declared** (a disulfide, a bonded metal site): tleap
+  does not bond `CYX` residues by itself and ends without an error. Count the S–S bonds
+  after `prepare` (`skills/md-flow/prepare_system.md`). `prepare` rejects explicit
+  PDB SSBOND/LINK and mmCIF disulf/covale declarations. Use a separately prepared,
+  bond-validated AMBER topology for those inputs. A metal LINK must be resolved
+  explicitly; an mmCIF metal-coordination annotation is not a covalent bond.
+- **An interrupted `--force` rerun** (a stage, or `prepare`) must be redone with `--force`
+  before resuming. Before changing outputs, mdflow writes `.recompute_incomplete.json` and
+  archives previous stage artifacts and logs under that stage's `.previous/run-*/`.
+  The marker blocks reuse, including prerequisites before `--from`, until all native outputs
+  and any production concatenation pass validation. Each reused segment must have a latest
+  `run_record.jsonl` entry matching the current topology and predecessor restart hashes;
+  missing or changed proof stops with a stage-specific forced-rerun command.
+  A `prepare` killed with SIGKILL leaves
+  `a_top/.prepare.lock`; the next run waits 2 h, then reports the lock path.
+- **Spaces or shell characters** (`$(`) in the work directory, the gmx path, or a custom file
+  name break the submit script, the cpptraj input, and LEaP.
+- **`solvent.ion_pos` / `ion_neg` other than Na⁺/Cl⁻** are not renamed or
+  masked like those default ions.
+- **`mdflow submit` with `site: local`** runs the whole pipeline inside the call and prints at
+  the end; UGE's `-pe` goes through `extra_pbs_directives`; a profile's `mpi_np_minimize: 16`
+  stays when `hpc.ncpus` is lowered.
+- **Each equilibration stage restrains positions to the structure it starts from,** not to
+  the minimized one.
+
+## HPC submit
+
+Bundled site profiles (`local`, `pbs`, `torque`, `slurm`, `uge`) live under
+`src/mdflow/sites/` and contain only generic placeholders. Cluster-specific
+values (queue name, AMBER path, conda env, node selector) MUST be filled in a
+profile you keep outside this package, then referenced from `system.yaml`:
+
+```yaml
+hpc:
+  site_file: ~/site_profiles/our_cluster.yaml
+```
+
+```bash
+mdflow submit -c system.yaml --site pbs --jobname myrun --dry-run  # writes the script only
+mdflow submit -c system.yaml --site pbs --jobname myrun            # writes + qsubs
+```
+
+`submit` writes one script per replica (`submit_<jobname>_rNN.sh`, each running
+`mdflow run ... --replica N`) and submits them; the first replica job to start
+builds `a_top/` while the others wait for it. It supports
+`--site {local,pbs,torque,slurm,uge,<path>}`, `--jobname`, `--from <stage>`, `--to <stage>`, `--replica N`, and
+`--dry-run`. A job that hits its walltime is resumed by resubmitting the same
+script. After submission, poll the queue rather than tailing output files:
+
+```bash
+while qstat -u $USER | grep -q '<jobid>'; do sleep 60; done
+```
+
+## MCP
+
+Install the optional `mcp` extra (`pip install -e '.[mcp]'`),
+then register the stdio server with Claude Code:
+
+```bash
+claude mcp add mdflow -- mdflow-mcp
+```
+
+Claude Code can then call `prepare`, `run`, `render_submit_script`, `status`,
+and per-stage tools. See [`skills/md-flow/mcp_usage.md`](skills/md-flow/mcp_usage.md)
+for the full tool list and input schemas.
+
+## skills
+
+`skills/` holds `md-flow` and the supporting `mdflow-parameters` bundle. The
+same Markdown resources work with Claude Code, Codex, and Antigravity. Keep both
+bundles together so that parameter references resolve. Installing skills does
+not install AMBER, its licensed engine, or this Python package.
+
+For Claude Code, copy the bundles or load this repository as a local plugin:
+
+```bash
+cp -r skills/* ~/.claude/skills/
+claude --plugin-dir /absolute/path/to/mdflow
+```
+
+For Codex, copy both bundles into `~/.agents/skills/` or import the repository's
+`.codex-plugin/plugin.json` through a supported plugin import. Antigravity uses
+`.antigravity-plugin/plugin.json`; `agy plugin validate --strict .` checks it.
+No MCP server or private scheduler profile is enabled by these manifests.
+
+`skills/md-flow/` ships:
+
+| file | scope |
+| --- | --- |
+| `SKILL.md` | scope, scientific choices, execution, and result interpretation |
+| `prepare_system.md` | a_top: tleap + gmx, input requirements |
+| `forcefield_setup.md` | GAFF2 + ABCG2 default / optional RESP and AM1-BCC / HF–ESP backend requirements / community prep DBs |
+| `run_md.md` | b_min through f_pr; rest_pr / pre_pr; replicas; resuming; GPU preflight; verification |
+| `distance_restraints.md` | NMR `disang.rst` generator, angle restraints |
+| `restraint_recipes.md` | what to restrain for each reaction type; NAC criteria are not restraint targets |
+| `run_mmpbsa.md` | GB or PB / decomp / strip masks |
+| `pitfalls.md` | symptom → cause → fix for builds, restraints, audits, cpptraj analysis |
+| `mcp_usage.md` | MCP server install + tool list |
+| `analysis.md` | RMSD/RMSF/PCA/NAC, native-frame sampling, provenance, and reports |
+| `assets/report-template.md` | editable writing template for methods, results, interpretation, and limits |
+| `assets/report-template.html` | standalone report template with the same layout, typography, tables, and light/dark colors as the generated report |
+
+## trajectory analysis and reports
+
+Use [the analysis reference](skills/md-flow/analysis.md) to write `analysis.yaml`
+from the actual topology and trajectories. The frame windows and atom selections
+are explicit; there are no universal NAC thresholds. Fit before RMSF and use
+one common PCA basis for replica comparisons. Measure substrate pose after the
+protein fit, and count natural NAC occurrence only in unrestrained production.
+
+```bash
+mdflow analyze -a analysis.yaml -o analysis
+mdflow sample -a analysis -o snapshots --method uniform --count 5 --seed 17
+mdflow sample -a analysis -o nac_snapshots --method cluster --count 5 --seed 17 --nac-only
+mdflow report -a analysis -o report.html --snapshots snapshots
+```
+
+Analysis and sampling use cpptraj and the package's numerical dependencies.
+Reporting requires the optional `report` extra. Output paths must not already
+exist, to protect existing results. The report shares data with editable Markdown, records failed
+or excluded inputs, and preserves source information for each sampled frame.
+MM/PBSA is executed separately by `mdflow mmpbsa`; analysis can incorporate its
+existing outputs with explicit method, partition, and entropy information.
+
+See [benchmark.md](benchmark.md) for actual validation evidence and limitations.
+Completing a 10 ns validation run does not establish statistical convergence.
+
+## non-standard parameters
+
+`skills/mdflow-parameters/` is the procedure for a ligand, cofactor, or modified
+residue that tleap does not know:
+
+| file | scope |
+| --- | --- |
+| `SKILL.md` | the one-provenance rule, the procedure, the tools it assumes |
+| `references/single_provenance.md` | GAFF2 coverage check, published sets, detecting a fabricated set |
+| `references/seed.md` | protonation state, conformers, stereochemistry |
+| `references/geometry.md` | UMA + xTB ALPB geometry, the electronic-temperature failure |
+| `references/charges.md` | HF/6-31G(d) Merz-Kollman ESP, two-stage multi-conformer RESP |
+| `references/bonded_terms.md` | Hessian-projection bonded terms, filling gaps |
+| `references/validation.md` | deployed-file check, comparing candidate sets, what to record |
+| `references/pitfalls.md` | symptom → cause → fix |
+
+## defaults (single source of truth)
+
+Numerical MD and MM/PBSA defaults live in `src/mdflow/defaults.py`. Override them
+in `system.yaml`; never hand-edit a rendered `.in` file. Analysis windows, block
+size, PCA component count, and snapshot method/count/seed require explicit inputs.
+See [methods and default-value rationale](skills/md-flow/methods_and_defaults.md)
+for primary references, exact settings, and the limits of the validation evidence.
+Reports should cite the methods actually used and justify overrides with their
+values, units, and sources or practical reasons.
+
+## license
+
+MIT (see `LICENSE`). AMBER itself is licensed separately by the AMBER
+consortium — this package only orchestrates AMBER binaries you have
+legitimate access to.
+
+## citation
+
+If you publish results obtained with this pipeline, cite at minimum:
+
+- Miller III, B. R.; McGee, T. D.; Swails, J. M.; Homeyer, N.; Gohlke, H.;
+  Roitberg, A. E. *J. Chem. Theory Comput.* **2012**, *8*, 3314–3321.
+  doi: 10.1021/ct300418h
+- AMBER Reference Manual — <https://ambermd.org/Manuals.php>

@@ -1,0 +1,33 @@
+/* 報告の master が足す分。色・文字・枠は 共通 report.css の変数を使い、共通の頁に無い汎用の部品（箇条・小見出し・表・棒の図）だけを定義する。 */
+.prose.list { margin: 0 0 12px; padding-left: 1.3em; }
+.prose.list li { margin-bottom: 6px; }
+.prose.list ul { margin: 6px 0 0; padding-left: 1.2em; }
+section h3.sub { margin: 30px 0 8px; }
+code { font-family: var(--font-num); font-size: 0.92em; overflow-wrap: anywhere; }
+table.sum.gen { min-width: 0; }
+table.sum.gen tbody td:first-child { white-space: normal; }
+.plate img { display: block; max-width: 100%; height: auto; }
+.bars { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 12px; align-items: center; font-size: var(--step--1); }
+.bars .lab { color: var(--ink); white-space: nowrap; }
+.bars .track { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bars .bar { display: block; height: 16px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--mech-1); }
+.bars .bar.s2 { background: var(--pt-nac); }
+.bars .bar.s3 { background: var(--mech-2); }
+.bars .val { font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.barhead { font-weight: 600; font-size: var(--step--1); color: var(--ink-2); margin-bottom: 6px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 28px; }
+.legend { margin-bottom: 10px; }
+.legend i.box.s1 { background: var(--mech-1); }
+.legend i.box.s2 { background: var(--pt-nac); }
+.legend i.box.s3 { background: var(--mech-2); }
+details.supp .in .plate { margin-top: 10px; }
+@media (max-width: 640px) {
+  table.sum.gen thead th { white-space: normal; }
+  .bars { grid-template-columns: 1fr; }
+  .bars .lab { margin-top: 4px; white-space: normal; }
+}
+.plate + .prose, .plate + h3.sub { margin-top: 16px; }
+.fragment { min-width: 0; overflow-x: auto; }
+.fragment svg { display: block; width: 100%; height: auto; }
+.prose.list ol { margin: 6px 0 0; padding-left: 1.4em; }
+pre.code { margin: 0 0 14px; padding: 12px 14px; overflow-x: auto; background: var(--plate); border: 1px solid var(--rule); border-radius: 6px; font-family: var(--font-num); font-size: var(--step--1); line-height: 1.55; color: var(--ink); white-space: pre; }

@@ -1,0 +1,17 @@
+{{ comment | default('Equilibrate (NPT)') }}
+ &cntrl
+  imin=0, irest=1, ntx=5,
+  nstlim={{ nstlim }}, dt={{ dt }},
+  igb=0, ntp=1, barostat={{ barostat }}, ntb=2,
+  ntc=2, ntf=2, cut={{ cut }}, iwrap={{ 0 if nmropt else 1 }},
+  ntpr={{ ntpr }}, ntwx={{ ntwx }}, ntwr={{ ntwr }},
+  ntt=3, gamma_ln={{ gamma_ln }}, ig={{ ig }},
+  temp0={{ temp }},
+  ntr=1, restraintmask='{{ restraint_mask }}', restraint_wt={{ restraint_wt }},
+  ioutfm=1, nmropt={{ nmropt }},
+ /
+{% if nmropt %} &wt type='DUMPFREQ', istep1={{ dumpfreq | default(ntwx, true) }} /
+ &wt type='END' /
+DISANG={{ disang }}
+DUMPAVE={{ dumpave }}
+{% endif %}

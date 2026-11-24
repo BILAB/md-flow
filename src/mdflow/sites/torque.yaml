@@ -1,0 +1,21 @@
+# Generic TORQUE site profile (nodes=1:ppn=N:gpus=G resource syntax). Copy this file,
+# rename it after your cluster (kept OUTSIDE this package), edit the _TODO_ values, and
+# reference it from system.yaml as `hpc.site_file: /path/to/your_profile.yaml`.
+scheduler: torque
+queue: default
+walltime: "08:00:00"
+ngpus: 1
+ncpus: 16
+modules: []                                     # _TODO_ e.g. [cuda/12.4, gcc, openmpi]
+# AMBER ≥ 24: AmberTools (tleap / antechamber / MMPBSA.py) and pmemd are
+# separate distributions. Source AmberTools first via `amber_sh`; if pmemd
+# lives in a different tree (recent default), point `pmemd_sh` at its
+# amber.sh too.
+amber_sh: /path/to/ambertools/amber.sh          # _TODO_
+pmemd_sh: /path/to/pmemd/amber.sh               # _TODO_ (set null if bundled)
+gromacs_bin: /path/to/gromacs/bin/gmx           # _TODO_
+conda_init: ~/miniconda3/etc/profile.d/conda.sh # _TODO_
+conda_env: mdflow                            # _TODO_
+node_select: ""                                 # _TODO_ optional node name for nodes=<name>:ppn=N
+extra_pbs_directives: []
+mpi_np_minimize: 16

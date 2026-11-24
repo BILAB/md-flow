@@ -1,0 +1,49 @@
+# Protein–ligand MM/PBSA worked example: β-trypsin + benzamidine (PDB 3PTB).
+#
+# Prerequisites (run once):
+#   1. python prepare_input.py        # splits 3PTB → 2-chain complex_2chain.cif
+#   2. source <ambertools>/amber.sh   # make antechamber / parmchk2 available
+#      bash prepare_ligand.sh         # produces BEN.prep + frcmod.BEN (GAFF2+BCC)
+# Then:
+#   mdflow run -c system.yaml
+#
+# Runtime expectation on a single workstation GPU (~3 ns + 60-frame MMPBSA):
+# ~20-30 minutes. The md settings below are shortened for this check; without
+# them mdflow runs the default procedure (3 replicas, 200 ns production each).
+replicas: 1
+
+input:
+  pdb: complex_2chain.cif
+
+forcefield:
+  protein: ff19SB
+  water: opc
+  general: gaff2
+  custom_prep:   [BEN.prep]      # produced by prepare_ligand.sh
+  custom_frcmod: [frcmod.BEN]
+
+solvent:
+  buffer_A: 10.0
+  ion_concentration: 0.15
+
+md:
+  production:
+    total_steps: 1500000          # ~3 ns at 2 fs; sufficient for a smoke MMPBSA
+    split_segments: 1
+    ntpr: 25000
+    ntwx: 25000
+    ntwr: 500000
+
+mmpbsa:
+  receptor_chains: [A]            # trypsin (223 residues after tleap)
+  ligand_chains:   [B]            # BEN (1 residue)
+  receptor_extra:  []
+  startframe: 1
+  endframe:   60                  # 60 frames * 50 ps stride = 3 ns coverage
+  interval:   1
+  decomp: [2, 4]                  # per-residue + pairwise
+  igb: 8
+  saltcon: 0.15
+
+hpc:
+  site: local

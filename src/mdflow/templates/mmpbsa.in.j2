@@ -1,0 +1,18 @@
+&general
+  startframe={{ startframe }}, endframe={{ endframe }}, interval={{ interval }},
+  verbose={{ verbose }}, keep_files={{ keep_files }},
+  receptor_mask='{{ receptor_mask }}', ligand_mask='{{ ligand_mask }}',
+  strip_mask='{{ strip_mask }}'
+/
+{% if method == "pb" %}&pb
+  indi={{ indi }}, exdi={{ exdi }}, istrng={{ saltcon }},
+  radiopt={{ radiopt }}, inp={{ inp }}, scale={{ scale }}, fillratio={{ fillratio }}, linit={{ linit }},
+/
+{% else %}&gb
+  igb={{ igb }}, saltcon={{ saltcon }},
+/
+{% endif %}
+&decomp
+  idecomp={{ idecomp }},
+  dec_verbose=0
+/

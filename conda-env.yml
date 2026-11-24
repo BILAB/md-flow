@@ -1,0 +1,20 @@
+name: mdflow
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.10,<3.13
+  - pip
+  # AmberTools (tleap, cpptraj, MMPBSA.py, sander) and GROMACS (gmx, used by prepare).
+  # pmemd is not on conda: install it from https://ambermd.org/GetAmber.php
+  - ambertools
+  - gromacs
+  - parmed>=4.0
+  - gemmi>=0.6
+  - biopython>=1.79
+  - numpy
+  - pyyaml
+  - jinja2
+  - click>=8.0,<9
+  - click-default-group>=1.2
+  - pip:
+      - mcp>=1.0

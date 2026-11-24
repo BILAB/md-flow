@@ -1,0 +1,10 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "md-flow",
+  "displayName": "MD Flow",
+  "version": "0.2.0-dev.0",
+  "description": "AMBER enzyme–substrate MD, trajectory analysis, snapshots and reports.",
+  "author": {"name": "mdflow contributors"},
+  "license": "MIT",
+  "suggestedPrompts": ["Run and analyze this enzyme–substrate complex using md-flow."]
+}

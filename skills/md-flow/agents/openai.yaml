@@ -1,0 +1,4 @@
+interface:
+  display_name: "MD Flow"
+  short_description: "Enzyme MD, analysis and reports"
+  default_prompt: "Use $md-flow to prepare, simulate, analyze and report this enzyme–substrate complex."

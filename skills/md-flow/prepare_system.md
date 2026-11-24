@@ -1,0 +1,142 @@
+# a_top: prepare AMBER topology from CIF/PDB
+
+## scope
+
+`mdflow prepare -c system.yaml` runs:
+
+1. CIF → PDB (gemmi)
+2. snapshot original solute layout (`complex_orig.pdb`) for TER reinjection
+3. `tleap` solvate → `solvated.parm7 / .rst7`
+4. `parmed` round-trip → `solvated.gro / .top` (so gmx can ionize)
+5. `gmx grompp + genion` to add Na⁺/Cl⁻ at the requested concentration
+6. `gmx editconf` writes the rebalanced PDB
+7. column-aware ion / water rename (NA→Na+, CL→Cl-, SOL→WAT)
+8. TER reinjection from source chain breaks and polymer-sequence metadata;
+   author-number gaps alone do not define a peptide break
+9. second `tleap` (no solvate, just rebuild box) → `final.*`, checked (tleap
+   errors, neutrality, ions) and then renamed to `complex.parm7 / .rst7 / .pdb`
+
+Outputs land under `<workdir>/a_top/`.
+
+## minimum config
+
+```yaml
+input:
+  pdb: complex.cif                # or complex.pdb (relative to system.yaml dir)
+forcefield:
+  protein: ff19SB                 # leaprc.protein.<name>
+  water: opc                      # leaprc.water.<name>
+  general: gaff2                  # leaprc.<name>
+solvent:
+  buffer_A: 10.0                  # Å of OPC water padding around solute
+  ion_concentration: 0.15         # M (gmx genion -conc)
+```
+
+## adding a non-standard ligand (cofactor / substrate)
+
+Four routes, in order of decreasing convenience:
+
+1. **Common cofactor (ATP / ADP / NADH / FAD / GTP / heme / …)** — grab the
+   community prep + frcmod from the AMBER Parameter Database
+   (<http://amber.manchester.ac.uk/>), drop into `<system_dir>/`. Check that the
+   set defines every atom type of **your protonation state** — a set made for the
+   deprotonated species has no type for the protonated one and tleap fills the
+   gap from generics without a warning (see `../mdflow-parameters/`).
+2. **Covered organic molecule** — the default is
+   `antechamber -c abcg2 -at gaff2 ...`, followed by `parmchk2 -s gaff2`.
+   Retain raw outputs and validate the complete model. See `forcefield_setup.md` §A.
+3. **RESP or AM1-BCC when requested** — HF/6-31G(d) ESP → two-stage RESP
+   fitting, or the documented GAFF/AM1-BCC route. PySCF can supply the HF/ESP
+   calculation after its surface-grid/export workflow is validated. See §A–B.
+4. **A species no set covers, or GAFF2 measurably wrong on the coordinate that
+   matters** — derive geometry, charges and bonded terms from one conformer
+   ensemble. See the `mdflow-parameters` skill.
+
+Reference from `system.yaml`:
+
+```yaml
+forcefield:
+  custom_prep:    [ATP.prep]                # path/basename relative to system.yaml
+  custom_frcmod:  [frcmod.phos]
+  extra_atom_types: ['"O3" "O" "sp3"']      # sometimes required by community prep files
+```
+
+## input requirements
+
+- **`input.pdb` must be the solute.** `prepare` copies it to `a_top/complex.cif`
+  and `equilibrate` sizes its positional-restraint mask from that file (see
+  `run_md.md`).
+- **TER records.** `prepare` preserves source breaks and uses chain/subchain
+  boundaries and polymer-sequence metadata. An author-number gap without
+  unambiguous sequence metadata is rejected rather than converted into a break.
+  A docked pose with a blank chain ID and
+  contiguous numbering across two protomers has neither, and tleap will fuse the
+  chains. Insert TER after every OXT-bearing residue and every non-polymer residue
+  before handing it in.
+- **Custom files are dispatched on the extension:** `.mol2` → `loadmol2`,
+  `.lib`/`.off` → `loadOff`, anything else → `loadAmberPrep`. A modified *residue*
+  with head/tail connect records needs the `.lib`/`.off` form.
+- **tleap names a mol2 unit after the FILENAME.** `LIG_n5.mol2` defines unit
+  `LIG_n5`; if the PDB asks for residue `LIG`, every atom comes back "does not have
+  a type" and tleap exits 31. Name the file after the residue.
+- **Reaction-defining atoms of a custom residue go into the PDB explicitly.** When
+  they are omitted (for example the P/O1P/O2P/O3P of a phosphorylated residue),
+  LEaP completes them in the template's orientation and the geometry changes with no
+  error — one forming-bond distance went from 6.34 Å to 8.51 Å. Write the atoms into
+  the PDB before LEaP and assert the original distances and angles after the build.
+- **N-terminal hydrogens** must carry the template's names (`H1`/`H2`/`H3`) or LEaP
+  cannot type them (it stops on an NMET). Rename only those; change no coordinate,
+  other atom or force field.
+
+## check the protein before `prepare`
+
+mdflow copies `input.pdb` as it is. It does not protonate, choose alternate locations, rebuild
+missing residues or bond residues; AMBER settles the following without telling you (page
+numbers are PDF pages of the Amber24 manual).
+
+| item | if you do nothing | what to do | check |
+| --- | --- | --- | --- |
+| histidine | a plain `HIS` becomes `HIE` (p.226) | rename every atom of each His that matters to `HID`, `HIE` or `HIP` (PROPKA, H++, your own judgement) | the residue names in `a_top/complex.pdb` |
+| alternate locations | location `A` is kept (p.226) | hand in the conformer you want | no altloc letters left in `input.pdb` |
+| chain breaks and ends | a missing `TER` fuses the pieces; a `TER` without caps leaves charged termini (pp.226–229) | `TER` at every break, `ACE`/`NME` where the ends should not be charged; missing residues are not rebuilt | terminal residues in `complex.pdb`; the net charge in `prepare_summary.json` |
+| disulfide | `CYX` residues are not bonded by tleap, and it ends with `Errors = 0` | mdflow cannot declare a `bond`: a protein with disulfides is a known limit for now | count the S–S bonds (below) against the deposited `SSBOND` records |
+| crystal waters | tleap moves them behind the solute; they are not position-restrained | keep those the chemistry needs; restrain one by index after `prepare` (`distance_restraints.md`) | its residue index in `complex.parm7` |
+| ions | Mg, Zn count as solute, `NA`/`CL`/`K` as solvent; a salt ion listed before a ligand stops `equilibrate` | list salt ions after the ligand, or drop them | — |
+
+```bash
+python - <<'EOF'
+import parmed as pmd
+p = pmd.load_file("a_top/complex.parm7")
+print(sum(1 for b in p.bonds if b.atom1.name == b.atom2.name == "SG"), "S-S bond(s)")
+EOF
+```
+
+`pdb4amber` (cleaning, `--reduce` for hydrogens; `--dry` drops every water and `--prot` the
+residues it cannot type, pp.225–229) and AmberTools 26's interactive `proprep` (detects
+disulfides and metal coordination, writes tleap input) can prepare the structure; mdflow
+calls neither, so read their output before it becomes `input.pdb`.
+
+## known footguns
+
+- `tleap` `solvateBox mol OPCBOX 10` works in most cases. If you hit
+  "No bonds found" warnings or `FATAL: Atom does not have a type`, your
+  PDB likely carries a hetero residue without a force-field entry — see
+  `forcefield_setup.md`.
+- `gmx genion` writes ions whose case differs by gmx release (`NA`/`Na`).
+  `_normalize_ions_and_water` handles both — don't hand-patch with sed.
+- `parmed` round-trip can fail if AMBER 24's bundled `parmed` is on
+  PYTHONPATH ahead of your conda env (numpy 2.x removed `numpy.compat`).
+  AmberTools 25's bundled `parmed` works directly; use AmberTools 25 if
+  available. The package evicts AMBER 24's parmed automatically; if you
+  still see `numpy.compat`, run `unset PYTHONPATH` after sourcing
+  `amber.sh`.
+- For multi-chain enzymes where chain B caps chain A's active site,
+  set `mmpbsa.receptor_chains: [A, B]` (or whichever chains belong to
+  receptor) explicitly.
+
+## reference
+
+- AMBER Reference Manual, "Building structures with tleap" chapter.
+  <https://ambermd.org/Manuals.php>
+- Ag_smith Qiita series, ligand parameterization recipe (Gaussian RESP →
+  antechamber → parmchk2). <https://qiita.com/Ag_smith/items/430e9efb32a855d4c511>

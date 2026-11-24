@@ -1,0 +1,17 @@
+{{ title | default("production run (NPT)") }}
+ &cntrl
+  imin=0, irest={{ irest }}, ntx={{ ntx }},
+  dt={{ dt }}, nstlim={{ nstlim }},
+  ntc=2, ntf=2, ig={{ ig }},
+  cut={{ cut }}, tol={{ tol }},
+  ntb=2, ntp=1, barostat={{ barostat }},
+  ntpr={{ ntpr }}, ntwr={{ ntwr }}, ntwx={{ ntwx }},
+  ntt=3, gamma_ln={{ gamma_ln }}, temp0={{ temp }},
+  ioutfm=1, iwrap={{ 0 if nmropt else 1 }}, nmropt={{ nmropt }},
+ /
+ &ewald dsum_tol={{ dsum_tol }}, /
+{% if nmropt %} &wt type='DUMPFREQ', istep1={{ dumpfreq | default(ntwx, true) }} /
+ &wt type='END' /
+DISANG={{ disang }}
+DUMPAVE={{ dumpave }}
+{% endif %}
