@@ -1,4 +1,4 @@
-# mdflow
+# md-flow
 
 AMBER molecular dynamics for enzyme–substrate complexes, with trajectory
 analysis, MM/PBSA, native-frame snapshot sampling, and reproducible reports.
@@ -10,8 +10,8 @@ trajectory windows, and chemistry-specific criteria.
 ## install (editable)
 
 ```bash
-git clone https://github.com/t-0hmura/mdflow
-cd mdflow
+git clone https://github.com/BILAB/md-flow
+cd md-flow
 conda env create -n mdflow -f conda-env.yml   # AmberTools + GROMACS from conda-forge
 conda activate mdflow
 pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optional

@@ -41,9 +41,9 @@ test = ["pytest>=7", "scipy"]
 dev = ["pytest>=7", "scipy", "pytest-cov", "ruff", "build", "twine"]
 
 [project.urls]
-Homepage   = "https://github.com/t-0hmura/mdflow"
-Repository = "https://github.com/t-0hmura/mdflow"
-Issues     = "https://github.com/t-0hmura/mdflow/issues"
+Homepage   = "https://github.com/BILAB/md-flow"
+Repository = "https://github.com/BILAB/md-flow"
+Issues     = "https://github.com/BILAB/md-flow/issues"
 
 [project.scripts]
 mdflow = "mdflow.cli:cli"
