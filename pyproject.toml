@@ -37,8 +37,8 @@ dependencies = [
 [project.optional-dependencies]
 report = ["matplotlib>=3.6"]
 mcp = ["mcp>=1.0"]
-test = ["pytest>=7"]
-dev = ["pytest>=7", "pytest-cov", "ruff", "build", "twine"]
+test = ["pytest>=7", "scipy"]
+dev = ["pytest>=7", "scipy", "pytest-cov", "ruff", "build", "twine"]
 
 [project.urls]
 Homepage   = "https://github.com/t-0hmura/mdflow"
