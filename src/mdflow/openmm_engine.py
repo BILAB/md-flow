@@ -229,7 +229,11 @@ def apply_cupotential(system, ewald_tol: float) -> str:
     converted.setForceGroup(source.getForceGroup())
     system.addForce(converted)
     system.removeForce(idx[0])
-    return str(getattr(nv, "__version__", "unknown"))
+    try:
+        from importlib.metadata import version
+        return version("nv-openmm-plugin")
+    except Exception:
+        return str(getattr(nv, "__version__", "unknown"))
 
 
 def make_context(system, integrator, platform_name: str, precision: str, device: Optional[str]):
@@ -366,11 +370,19 @@ def run(args) -> None:
             system.setParticleMass(i, 0.0)
 
     plugin = None
+    nonbonded_note = "OpenMM NonbondedForce"
     if args.nonbonded == "cupotential":
         if args.platform not in ("auto", "CUDA"):
             raise ValueError("cuPotential runs only on the CUDA platform")
         args.platform = "CUDA"
-        plugin = apply_cupotential(system, args.ewald_tol)
+        if imin == 1:
+            # cuPotential's energy and forces disagree on strongly clashing starting
+            # structures, so L-BFGS stops after a few iterations (docs/validation.md,
+            # 2026-11-28). Minimisation is cheap: use OpenMM's own nonbonded force.
+            nonbonded_note = "OpenMM NonbondedForce (cuPotential is used for MD only, not minimisation)"
+        else:
+            plugin = apply_cupotential(system, args.ewald_tol)
+            nonbonded_note = "cuPotential " + plugin
 
     temp0 = float(mdin.get("temp0", 300.0))
     ramp = temp0_schedule(mdin)
@@ -395,8 +407,7 @@ def run(args) -> None:
 
     context, platform, props = make_context(system, integrator, args.platform, args.precision, args.device)
     context.setPositions(xyz * ANG)
-    out.line(f"| Platform {platform} {props}; nonbonded "
-             f"{'cuPotential ' + plugin if plugin else 'OpenMM NonbondedForce'}; "
+    out.line(f"| Platform {platform} {props}; nonbonded {nonbonded_note}; "
              f"PME ewaldErrorTolerance {args.ewald_tol:g}")
     out.line(f"| {n_posres} positionally restrained atoms; {len(nmr)} NMR restraints; "
              f"{len(frozen)} atoms fixed (ibelly)")
