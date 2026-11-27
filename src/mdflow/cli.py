@@ -247,7 +247,8 @@ def submit(config_path: str, workdir: Optional[str], site_override: Optional[str
         name = f"{jobname}_r{r:02d}"
         script = render_submit_script(site, wdir, cfg_abs, jobname=name, stages=stages,
                                       replica=r, engine=cfg["md"].get("engine", "pmemd"),
-                                      to_stage=to_stage)
+                                      to_stage=to_stage,
+                                      nonbonded=cfg["md"]["openmm"]["nonbonded"])
         out_path = wdir / f"submit_{name}.sh"
         atomic_write_text(out_path, script)
         out_path.chmod(0o755)

@@ -16,5 +16,7 @@ dependencies:
   - jinja2
   - click>=8.0,<9
   - click-default-group>=1.2
+  # optional, for md.engine: openmm (pin cuda-version to the GPU driver if needed)
+  # - openmm>=8.1
   - pip:
       - mcp>=1.0

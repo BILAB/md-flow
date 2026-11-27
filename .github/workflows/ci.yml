@@ -33,7 +33,7 @@ jobs:
         # mpi4py is conda-env only (HPC use) and NOT in pyproject deps.
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[mcp,dev,report]"
+          python -m pip install -e ".[mcp,dev,report,openmm]"
 
       - name: Show resolved versions
         run: python -m pip list
