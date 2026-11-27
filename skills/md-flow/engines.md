@@ -90,7 +90,8 @@ Requirements stated by NVIDIA for 0.3.x (check the current documentation):
 - Linux x86-64, Python 3.12, OpenMM 8.4 with its CUDA platform; `pip install nv-openmm-plugin`.
 - GPU SM 75–120. **Driver R615 or newer for GeForce cards** (e.g. RTX 3090);
   data-centre and professional cards may use older drivers through CUDA forward
-  compatibility (an RTX A4000 with driver 595.84 worked).
+  compatibility. On yayoi both an RTX A4000 and a GeForce RTX 3090 worked with
+  driver 595.84 and plugin 0.3.5; check your own card before relying on it.
 - PME (or LJPME) with `ewald_error_tolerance` 5e-4 (mdflow refuses other values),
   `precision` single or mixed, and every box edge at least three cutoffs long,
   also after NPT contraction.
@@ -101,11 +102,11 @@ Minimisation (`imin=1`) always uses OpenMM's own nonbonded force: on strongly
 clashing starting structures cuPotential's energy and forces disagree and L-BFGS
 stops early. cuPotential is used for every MD segment.
 
-Checked so far (`docs/validation.md`, 2026-11-28): RTX A4000 with driver 595.84
-and nv-openmm-plugin 0.3.5 on 1UBQ in OPC water: forces within 1.2e-3 (relative
-RMS) of OpenMM's PME, the full stage chain with averages matching plain OpenMM,
-about 1.46× plain OpenMM's speed in a bare MD loop. Not yet established: GeForce
-cards, ligand complexes, long runs. Compare against plain OpenMM on your own
+Checked so far (`docs/validation.md`, 2026-11-28): RTX A4000 and GeForce RTX
+3090, driver 595.84, nv-openmm-plugin 0.3.5, on 1UBQ in OPC water: forces within
+1.2e-3 (relative RMS) of OpenMM's PME, the full stage chain with averages matching
+plain OpenMM, 1.46× (A4000) and 1.52× (3090) plain OpenMM's speed in a bare MD
+loop. Not yet established: ligand complexes, long runs. Compare against plain OpenMM on your own
 system and hardware before relying on it.
 
 ## Choosing and checking an engine

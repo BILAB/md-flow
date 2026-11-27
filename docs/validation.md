@@ -5,7 +5,7 @@ showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct
 facts.
 
-## 2026-11-28 — OpenMM engine on CUDA and cuPotential (yayoi, RTX A4000)
+## 2026-11-28 — OpenMM engine on CUDA and cuPotential (yayoi, RTX A4000 and RTX 3090)
 
 **Scope.** `md.engine: openmm` on the CUDA platform and with
 `md.openmm.nonbonded: cupotential`: OpenMM's platform self-test, the unit and
@@ -13,7 +13,8 @@ parity tests, an energy/force comparison at one equilibrated frame, and the 1UBQ
 stage chain with each nonbonded force.
 
 **Environment.** PBS jobs 34165, 34166, 34167 (queue `default`, 1 GPU, 4 CPUs) on
-yayoi07: NVIDIA RTX A4000 (SM 8.6), driver 595.84 (CUDA 13.2). conda env cloned
+yayoi07: NVIDIA RTX A4000 (SM 8.6), driver 595.84 (CUDA 13.2); job 34169 on
+yayoi08: NVIDIA GeForce RTX 3090 (SM 8.6), driver 595.84 (section 5). conda env cloned
 from the mdflow env plus conda-forge OpenMM 8.4.0 with `cuda-version` 12.6,
 AmberTools 26.0, Python 3.12.16; `pip install nv-openmm-plugin` gave 0.3.5 (it
 pulls CUDA 13.4 runtime wheels). Branch `feature/openmm-engine` at c161cd8
@@ -74,10 +75,25 @@ died with `CUDA_ERROR_LAUNCH_FAILED`. On the unminimised starting structure
 stable. Since 3f2c186 the engine minimises (`imin=1`) with OpenMM's nonbonded
 force and uses cuPotential for MD only; the `.out` header says so.
 
+### 5. RTX 3090 (GeForce), job 34169
+
+The same checks on yayoi08 (NVIDIA GeForce RTX 3090, SM 8.6, driver 595.84),
+code at 3f2c186, although NVIDIA lists driver R615+ for GeForce cards:
+
+- Energy/force check: identical figures to the A4000 (cuPotential ΔE −0.103
+  kcal/mol, force relative RMS 1.2e-3; CUDA mixed 2.2e-5).
+- Minimisation diagnosis: the same energy/force mismatch on the unminimised
+  structure (−1,882 vs −527 kJ/mol predicted), so minimising with OpenMM's
+  nonbonded force is needed here too.
+- Bare 10 ps NVT: 583 ns/day (OpenMM nonbonded) vs 885 ns/day (cuPotential), 1.52×.
+- Full chain with cuPotential: exit 0 in 92 s; gate temperature 303.6 K, drift,
+  charge and restraints PASS; production ⟨T⟩ 301.3 / 300.4 K, ⟨EPtot⟩ −71,934 /
+  −71,980 kcal/mol, density 1.025 for the two segments; 557–600 ns/day as printed.
+
 ### Not checked in this entry
 
-- GeForce cards (RTX 3090): NVIDIA states driver R615+; not tried. The A4000
-  worked with driver 595.84.
+- Other drivers: both cards ran with 595.84, below the R615 NVIDIA states for
+  GeForce cards; whether that holds for other plugin releases is not known.
 - Long runs, ensemble averages against pmemd, MM/PBSA on OpenMM trajectories.
 - OPC's 4-site water ran without error with cuPotential and matched OpenMM's
   energy at one frame; no further check of virtual-site handling.
