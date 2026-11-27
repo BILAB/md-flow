@@ -71,6 +71,25 @@ Checked from the outputs:
 - `mdflow analyze` completed RMSD, RMSF, PCA and a distance observable on the
   OpenMM production trajectory.
 
+### 3. The same chain with sander (reference)
+
+The identical `system.yaml` with `md.engine: sander` (serial sander, same CPU)
+also finished every stage (exit 0, 338 s wall vs 66 s for OpenMM CPU). Averages
+printed by each engine:
+
+| | OpenMM | sander |
+| --- | --- | --- |
+| min1 / min2 final energy (kcal/mol, 50 cycles each) | −79524 / −83836 | −85703 / −86131 |
+| c_eq md3 ⟨T⟩ (K) | 269.7 | 273.5 |
+| rest_pr md2 ⟨T⟩ (K) | 293.4 | 295.0 |
+| production md2 ⟨T⟩ (K) / ⟨EPtot⟩ (kcal/mol) | 302.2 / −71461 | 301.1 / −71181 |
+
+The runs are a few picoseconds long and start from different minimised
+structures, so they show that both engines carry the chain through, not that
+their ensembles agree. The minimisation energies differ because 50 L-BFGS
+iterations (OpenMM) and 25 steepest-descent + 25 conjugate-gradient cycles
+(sander) make different progress; this was not investigated further.
+
 ### Not checked in this entry
 
 - OpenMM on a GPU (CUDA/OpenCL), long runs, ensemble averages (density,
