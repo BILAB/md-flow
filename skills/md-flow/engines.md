@@ -90,17 +90,23 @@ Requirements stated by NVIDIA for 0.3.x (check the current documentation):
 - Linux x86-64, Python 3.12, OpenMM 8.4 with its CUDA platform; `pip install nv-openmm-plugin`.
 - GPU SM 75–120. **Driver R615 or newer for GeForce cards** (e.g. RTX 3090);
   data-centre and professional cards may use older drivers through CUDA forward
-  compatibility.
+  compatibility (an RTX A4000 with driver 595.84 worked).
 - PME (or LJPME) with `ewald_error_tolerance` 5e-4 (mdflow refuses other values),
   `precision` single or mixed, and every box edge at least three cutoffs long,
   also after NPT contraction.
 - Early access: the API may change between releases. Read the licence in
   NVIDIA's repository before redistributing anything built with it.
 
-Not yet established by mdflow: OPC's 4-site water (NVIDIA names TIP4P-type
-virtual sites only), agreement with plain OpenMM on a solvated enzyme, and speed.
-Treat a cuPotential run as unvalidated until `docs/validation.md` records that
-comparison for your hardware.
+Minimisation (`imin=1`) always uses OpenMM's own nonbonded force: on strongly
+clashing starting structures cuPotential's energy and forces disagree and L-BFGS
+stops early. cuPotential is used for every MD segment.
+
+Checked so far (`docs/validation.md`, 2026-11-28): RTX A4000 with driver 595.84
+and nv-openmm-plugin 0.3.5 on 1UBQ in OPC water: forces within 1.2e-3 (relative
+RMS) of OpenMM's PME, the full stage chain with averages matching plain OpenMM,
+about 1.46× plain OpenMM's speed in a bare MD loop. Not yet established: GeForce
+cards, ligand complexes, long runs. Compare against plain OpenMM on your own
+system and hardware before relying on it.
 
 ## Choosing and checking an engine
 

@@ -21,6 +21,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **NVIDIA cuPotential** for the OpenMM engine (`md.openmm.nonbonded:
   cupotential`): the topology's `NonbondedForce` is converted with
   `nv_openmm_plugin`; config validation enforces CUDA and the 5e-4 PME tolerance.
+  Minimisation uses OpenMM's own nonbonded force (cuPotential's energy and forces
+  disagree on clashing starting structures); MD segments use cuPotential.
 - `skills/md-flow/engines.md`; optional extras `openmm` and `cupotential`;
   `tests/test_openmm_engine.py` and the sander/OpenMM single-point parity test
   `tests/integration/test_openmm_parity.py`; `docs/validation.md`.
