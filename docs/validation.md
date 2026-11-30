@@ -1,5 +1,7 @@
 # Validation record
 
+English | [日本語](validation.ja.md)
+
 What has been run to check mdflow, where, with which versions, and what it
 showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct

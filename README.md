@@ -1,5 +1,7 @@
 # md-flow
 
+English | [日本語](README.ja.md)
+
 AMBER-force-field molecular dynamics for enzyme–substrate complexes (run with
 pmemd, sander or OpenMM, optionally accelerated by NVIDIA cuPotential), with trajectory
 analysis, MM/PBSA, native-frame snapshot sampling, and reproducible reports.

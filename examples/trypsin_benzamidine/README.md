@@ -1,5 +1,7 @@
 # β-trypsin + benzamidine (PDB 3PTB) — unsupported-bond input example
 
+English | [日本語](README.ja.md)
+
 A standard small-molecule MMPBSA benchmark: bovine β-trypsin (223 residues)
 bound to benzamidine (BEN, a +1 amidinium inhibitor).
 
