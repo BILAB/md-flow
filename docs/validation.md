@@ -5,6 +5,73 @@ showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct
 facts.
 
+## 2026-11-30 — Long runs: OpenMM nonbonded vs cuPotential (1UBQ, 3 × 10 ns each)
+
+**Scope.** Whether 10 ns production runs with `md.openmm.nonbonded: cupotential`
+give the same averages as OpenMM's own nonbonded force. pmemd is not available on
+the cluster, so the reference is the same engine and settings with only the
+nonbonded force changed.
+
+**Environment.** PBS jobs 34427 (OpenMM nonbonded) and 34428 (cuPotential) on
+yayoi08, NVIDIA GeForce RTX 3090, driver 595.84; job 34702 (single points) on
+yayoi01, RTX 3090. Code at 3f2c186, the conda env of the 2026-11-28 entry
+(OpenMM 8.4.0, nv-openmm-plugin 0.3.5, CUDA mixed precision).
+
+**System.** The 1UBQ system of the earlier entries (22,479 atoms, OPC water, the
+`11@NZ`–`34@CD` restraint during the restrained stages), `replicas: 3`, the
+earlier pre-production stages, then production 10 ns per replica (2 fs ×
+5,000,000 steps in 10 segments; energies and frames every 10 ps). The two
+conditions differ only in `md.openmm.nonbonded`; seeds are the same per replica
+and stage.
+
+### 1. Averages
+
+The first 1 ns of each replica is discarded and the remaining 9 ns averaged. The
+criterion was fixed before the runs: the conditions agree when
+|m_cup − m_omm| < 2 √(se_omm² + se_cup²), where m is the mean of the three replica
+means and se their standard error; temperature and density must also differ by
+less than 0.5 K and 0.002 g/cm³. Cα RMSD is to the first production frame.
+
+| observable | OpenMM: replica means | cuPotential: replica means | Δ (cup − omm) | 2σ of Δ | agree |
+| --- | --- | --- | --- | --- | --- |
+| T (K) | 300.49, 300.51, 300.34 | 300.51, 300.60, 300.49 | 0.09 | 0.13 | yes |
+| EPtot (kcal/mol) | −71,987.9, −71,982.5, −71,991.2 | −71,995.6, −72,000.2, −71,995.8 | −9.97 | 5.87 | **no** |
+| density (g/cm³) | 1.0264, 1.0262, 1.0262 | 1.0265, 1.0263, 1.0262 | 0.0001 | 0.0002 | yes |
+| Cα RMSD (Å) | 1.53, 1.33, 1.35 | 1.40, 1.23, 1.29 | −0.10 | 0.16 | yes |
+| K11 NZ–E34 CD (Å) | 3.73, 3.89, 4.31 | 6.85, 5.24, 4.21 | 1.45 | 1.57 | yes |
+
+Production speed as printed: 504–506 ns/day (OpenMM nonbonded) and 711–717
+ns/day (cuPotential), 1.41×. Wall time 1 h 33 min and 1 h 8 min for 30 ns.
+
+### 2. Single points on the same frames (job 34702)
+
+Every 100th production frame of every replica of both conditions (60 frames) was
+evaluated with OpenMM's nonbonded force (mixed and double), with OpenMM's force
+without the long-range dispersion correction, and with cuPotential:
+
+- EPtot, cuPotential − OpenMM mixed: mean 0.19, SD 1.96, range −4.9 to 4.2
+  kcal/mol. There is no systematic offset between the two energy functions.
+- Both include the long-range dispersion correction (removing it from OpenMM
+  shifts the energy by 380 kcal/mol).
+- Nonbonded force RMS difference against OpenMM double: 0.0002 kcal/mol/Å for
+  OpenMM mixed, 0.043 for cuPotential.
+- Frames taken from the cuPotential trajectories have an EPtot about 25 kcal/mol
+  lower than those from the OpenMM trajectories, whichever function evaluates
+  them.
+
+The EPtot difference in section 1 therefore comes from the configurations the
+runs visited, not from how the energy is computed. Whether cuPotential's larger
+force error shifts the ensemble, or the difference is within replica-to-replica
+variation that three replicas cannot resolve, was not determined.
+
+### Not checked in this entry
+
+- Ensemble averages against pmemd (not available on the cluster).
+- More replicas, longer runs, or a tighter PME tolerance (cuPotential 0.3.x
+  accepts only 5e-4) to settle the EPtot difference.
+- Larger conformational changes of ubiquitin; 10 ns covers local fluctuations
+  and thermodynamic averages only.
+
 ## 2026-11-28 — OpenMM engine on CUDA and cuPotential (yayoi, RTX A4000 and RTX 3090)
 
 **Scope.** `md.engine: openmm` on the CUDA platform and with
