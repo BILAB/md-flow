@@ -1,6 +1,7 @@
 # md-flow
 
-AMBER molecular dynamics for enzyme–substrate complexes, with trajectory
+AMBER-force-field molecular dynamics for enzyme–substrate complexes (run with
+pmemd, sander or OpenMM, optionally accelerated by NVIDIA cuPotential), with trajectory
 analysis, MM/PBSA, native-frame snapshot sampling, and reproducible reports.
 The public agent skill is **md-flow**; the Python package and CLI are `mdflow`.
 Structure prediction and docking belong to the separate **enzyme-rx-pair** skill.
@@ -25,6 +26,15 @@ for non-commercial use, <https://ambermd.org/GetAmber.php>); install it and
 source its `amber.sh`. Without it, mdflow stops and says so. `md.engine: sander`
 runs AmberTools' `sander` on CPU instead — much slower, for tests and small
 systems.
+
+**OpenMM** runs the same stages with `md.engine: openmm` (see
+[engine selection](#engine-selection) and `skills/md-flow/engines.md`):
+
+```bash
+conda install -c conda-forge openmm       # or: pip install -e '.[openmm]'
+python -m openmm.testInstallation         # on the GPU node: is the CUDA platform usable?
+pip install nv-openmm-plugin              # optional: NVIDIA cuPotential (Linux, Python 3.12, OpenMM 8.4)
+```
 
 conda-forge builds AmberTools without MPI, so MM/PBSA runs the serial
 `MMPBSA.py` by default. An AmberTools build with `MMPBSA.py.MPI` (and `mpirun`)
@@ -232,9 +242,10 @@ equivalence. See `skills/md-flow/forcefield_setup.md` for the preparation routes
 If you need a different stack:
 
 - **CHARMM36m force field** (membrane / lipid / glycan systems) or
-  **OpenMM-driven MD** (Python-native scripting): use OpenMM directly.
+  **free-form OpenMM scripting**: use OpenMM directly.
   OpenMM reads AMBER `parm7` and CHARMM `psf` through the same API, so the
-  `a_top` stage output of this package is reusable as input.
+  `a_top` stage output of this package is reusable as input. (`md.engine: openmm`
+  runs mdflow's own stages with OpenMM.)
 - **GROMACS-driven MD with subsequent MM/PBSA**: use
   [`gmx_MMPBSA`](https://pypi.org/project/gmx-MMPBSA/), which is purpose-built
   for that pipeline.
@@ -270,6 +281,15 @@ combination and protocol used for scientific conclusions.
 | `MDFLOW_FORCE_CPU` set, `MDFLOW_MPI_NP` set, `pmemd.MPI` and `mpirun` on PATH | `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` |
 | `MDFLOW_FORCE_CPU` set, otherwise | `pmemd` (serial — usually not what you want) |
 | otherwise | `pmemd.cuda_SPFP`, else `pmemd.cuda` |
+
+`md.engine: openmm` runs every stage, minimisation included, with
+`python -m mdflow.openmm_engine`, which takes pmemd's command line, reads the same
+`.in` / `disang.rst` files and writes pmemd-shaped `.out`, NetCDF trajectories and
+`rst7` restarts, so resume, provenance, the gate and analysis are unchanged.
+`md.openmm` picks the platform (`auto`: CUDA, then OpenCL, then CPU), precision,
+GPU and the nonbonded implementation (`openmm` or NVIDIA `cupotential`). What maps
+to what, the differences from pmemd, and cuPotential's requirements are in
+[`skills/md-flow/engines.md`](skills/md-flow/engines.md).
 
 A missing binary is an error (for pmemd, one that says where to get it).
 `minimize` runs `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` on CPU (`sander.MPI`, or
@@ -390,6 +410,7 @@ No MCP server or private scheduler profile is enabled by these manifests.
 | `prepare_system.md` | a_top: tleap + gmx, input requirements |
 | `forcefield_setup.md` | GAFF2 + ABCG2 default / optional RESP and AM1-BCC / HF–ESP backend requirements / community prep DBs |
 | `run_md.md` | b_min through f_pr; rest_pr / pre_pr; replicas; resuming; GPU preflight; verification |
+| `engines.md` | pmemd, sander, OpenMM and cuPotential: what each runs, input mapping, differences, requirements |
 | `distance_restraints.md` | NMR `disang.rst` generator, angle restraints |
 | `restraint_recipes.md` | what to restrain for each reaction type; NAC criteria are not restraint targets |
 | `run_mmpbsa.md` | GB or PB / decomp / strip masks |

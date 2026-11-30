@@ -24,7 +24,11 @@ def _run(cmd: List[str], cwd: Path) -> None:
 
 
 def _pmemd_mpi(cfg: Dict | None = None) -> List[str]:
-    """Build the `mpirun -np N pmemd.MPI` invocation (sander.MPI with md.engine: sander)."""
+    """Build the `mpirun -np N pmemd.MPI` invocation (sander.MPI with md.engine: sander;
+    the OpenMM engine with md.engine: openmm)."""
+    if ((cfg or {}).get("md") or {}).get("engine") == "openmm":
+        from .openmm_engine import engine_argv
+        return engine_argv(cfg)
     sander = ((cfg or {}).get("md") or {}).get("engine") == "sander"
     binary = "sander.MPI" if sander else "pmemd.MPI"
     if not (shutil.which(binary) and shutil.which("mpirun")):

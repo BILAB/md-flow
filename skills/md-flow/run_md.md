@@ -16,7 +16,9 @@ rest_pr and pre_pr run only when `restraints.distance` is non-empty (otherwise
 where to get pmemd. It does not detect a GPU whose kernels are missing from the
 build (see the Blackwell note below). Set `MDFLOW_FORCE_CPU=1` (with
 `MDFLOW_MPI_NP`) to run `pmemd.MPI` on CPU, or `md.engine: sander` for AmberTools'
-sander.
+sander. `md.engine: openmm` runs every stage in this table, minimisation included,
+with OpenMM (optionally with NVIDIA cuPotential) from the same `.in` files; see
+[engines.md](engines.md).
 
 ## minimize (b_min)
 

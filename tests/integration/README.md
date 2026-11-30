@@ -23,7 +23,9 @@ see "picking AMBER versions" in the top-level README).
 
 ## Honest status
 
-This directory is presently a scaffold — no integration tests live here yet.
+`test_openmm_parity.py` builds a small solvated peptide with tleap and compares
+sander's single-point and restraint energies with the OpenMM engine's forces
+(needs `tleap`, `sander` and OpenMM). No other integration tests live here yet.
 End-to-end smoke validation has been done out-of-band on a 2-chain test
 protein and on `examples/trypsin_benzamidine/`. Promote those into pytest
 fixtures here when stabilizing a public release.

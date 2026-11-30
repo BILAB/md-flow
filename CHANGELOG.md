@@ -6,6 +6,27 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **OpenMM engine** (`md.engine: openmm`). `python -m mdflow.openmm_engine` takes
+  pmemd's command line, reads the rendered `.in` and DISANG files
+  (`mdflow.amber_input`) and writes pmemd-shaped `.out`, NetCDF trajectories,
+  restraint traces and ASCII restarts that keep time and velocities, so every
+  stage, resume/provenance check, the gate and the analysis run unchanged.
+  Covers minimisation (with `ibelly`), Langevin dynamics with the `TEMP0` ramp,
+  Monte Carlo NPT, positional restraints and NMR distance/angle restraints in
+  AMBER's functional form. Unsupported input keys are errors. `md.openmm` selects
+  platform, precision, GPU and PME tolerance; the submit preflight checks that
+  OpenMM imports.
+- **NVIDIA cuPotential** for the OpenMM engine (`md.openmm.nonbonded:
+  cupotential`): the topology's `NonbondedForce` is converted with
+  `nv_openmm_plugin`; config validation enforces CUDA and the 5e-4 PME tolerance.
+  Minimisation uses OpenMM's own nonbonded force (cuPotential's energy and forces
+  disagree on clashing starting structures); MD segments use cuPotential.
+- `skills/md-flow/engines.md`; optional extras `openmm` and `cupotential`;
+  `tests/test_openmm_engine.py` and the sander/OpenMM single-point parity test
+  `tests/integration/test_openmm_parity.py`; `docs/validation.md`.
+
 ### Agent workflow
 
 - Rename the entry skill to `md-flow`, scoped to enzyme–substrate complexes;

@@ -35,7 +35,11 @@ def _engine(cfg: Dict | None = None) -> List[str]:
     """The MD engine argv: pmemd.cuda_SPFP / pmemd.cuda, or on CPU (MDFLOW_FORCE_CPU)
     `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` (serial pmemd without MDFLOW_MPI_NP).
     md.engine: sander uses AmberTools' sander (sander.MPI with MDFLOW_MPI_NP) and
-    is never chosen implicitly, since it is much slower."""
+    is never chosen implicitly, since it is much slower. md.engine: openmm runs the
+    same inputs with OpenMM (mdflow.openmm_engine; md.openmm picks the platform)."""
+    if ((cfg or {}).get("md") or {}).get("engine", "pmemd") == "openmm":
+        from .openmm_engine import engine_argv
+        return engine_argv(cfg)
     if ((cfg or {}).get("md") or {}).get("engine", "pmemd") == "sander":
         eng = _cpu_engine("sander", "sander.MPI")
         if eng is None:

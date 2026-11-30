@@ -123,6 +123,18 @@ DEFAULT_PROD = {
     "tol": 0.000001, "dsum_tol": 0.000001,
 }
 
+# --- OpenMM engine (md.engine: openmm) -------------------------------------------
+# Runs the same rendered .in files with OpenMM (mdflow.openmm_engine). The PME
+# tolerance is OpenMM's relative force error, not AMBER's dsum_tol; 5e-4 is
+# OpenMM's default and the only value cuPotential accepts.
+DEFAULT_OPENMM = {
+    "platform": "auto",         # auto (CUDA > OpenCL > CPU) | CUDA | OpenCL | CPU | Reference
+    "precision": "mixed",       # single | mixed | double (CUDA/OpenCL only)
+    "nonbonded": "openmm",      # openmm | cupotential (NVIDIA nv-openmm-plugin, CUDA only)
+    "ewald_error_tolerance": 0.0005,
+    "device_index": None,       # GPU DeviceIndex; None = the platform's choice
+}
+
 # --- MM/PBSA / g_mmpbsa --------------------------------------------------------
 DEFAULT_MMPBSA = {
     "method": "gb",             # gb | pb

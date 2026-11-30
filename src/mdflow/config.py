@@ -25,6 +25,11 @@ system.yaml schema (every field optional except `input.pdb`):
       production:
         total_steps: 100000000                 # 200 ns
         split_segments: 20
+      engine: pmemd                          # pmemd | sander | openmm
+      openmm:                                # read only with engine: openmm
+        platform: auto                       # auto | CUDA | OpenCL | CPU
+        precision: mixed
+        nonbonded: openmm                    # openmm | cupotential
     restraints:
       distance:                              # NMR-style distance restraints
         - { atoms: ["A:59@NH1", "A:229@OE2"], r2: 0.5, r3: 3.2, r4: 8.0, k: 2.0 }
@@ -78,7 +83,8 @@ def _default_config() -> Dict[str, Any]:
         "solvent": copy.deepcopy(defaults.DEFAULT_SOLVENT),
         "md": {
             "seed": None,               # base for fixed per-segment pmemd seeds (mdstage.segment_seed)
-            "engine": "pmemd",          # pmemd | sander (AmberTools, CPU; only when chosen)
+            "engine": "pmemd",          # pmemd | sander (AmberTools, CPU) | openmm (only when chosen)
+            "openmm": copy.deepcopy(defaults.DEFAULT_OPENMM),
             "minimize": copy.deepcopy(defaults.DEFAULT_MIN),
             "equilibrate": copy.deepcopy(defaults.DEFAULT_EQUIL),
             "gate": copy.deepcopy(defaults.DEFAULT_GATE),
@@ -155,10 +161,19 @@ def load_config(path: str | Path) -> Dict[str, Any]:
     cfg["_config_path"] = str(path)
     if not cfg["input"]["pdb"]:
         raise ValueError(f"input.pdb is required in {path}")
-    for key, value, allowed in (("md.engine", cfg["md"]["engine"], ("pmemd", "sander")),
+    omm = cfg["md"]["openmm"]
+    for key, value, allowed in (("md.engine", cfg["md"]["engine"], ("pmemd", "sander", "openmm")),
+                                ("md.openmm.platform", omm["platform"],
+                                 ("auto", "CUDA", "OpenCL", "CPU", "Reference")),
+                                ("md.openmm.precision", omm["precision"], ("single", "mixed", "double")),
+                                ("md.openmm.nonbonded", omm["nonbonded"], ("openmm", "cupotential")),
                                 ("mmpbsa.method", cfg["mmpbsa"]["method"], ("gb", "pb"))):
         if value not in allowed:
             raise ValueError(f"{path}: {key} must be one of {', '.join(allowed)}, got {value!r}")
+    if omm["nonbonded"] == "cupotential" and (
+            omm["platform"] not in ("auto", "CUDA") or float(omm["ewald_error_tolerance"]) != 0.0005):
+        raise ValueError(f"{path}: md.openmm.nonbonded: cupotential needs platform auto or CUDA and "
+                         f"ewald_error_tolerance 0.0005")
     ff, written = cfg["forcefield"], user_cfg.get("forcefield") or {}
     if ff["water"] != defaults.DEFAULT_FORCEFIELD["water"]:
         unset = [k for k in ("water_box", "water_frcmod", "ions_frcmod") if k not in written]
