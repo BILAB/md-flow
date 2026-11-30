@@ -4,6 +4,42 @@
 
 mdflow を確認するために何を、どこで、どの版で実行し、何が分かったかの記録。各項目には**確認していない**事項も挙げる。新しいエンジン、プラットフォーム、リリース候補ごとに項目を追加する。古い項目は事実の訂正を除いて編集しない。
 
+## 2026-11-30 — リガンド複合体、MM/PBSA、別の driver（T4 lysozyme L99A + ベンゼン、RTX 4080）
+
+**範囲。** 低分子リガンドを含む系での cuPotential、OpenMM のトラジェクトリに対する `mdflow mmpbsa`、595.84 以外の driver での cuPotential。
+
+**環境。** コードは 3f2c186、conda 環境は 2026-11-28 の項目と同じ。PBS ジョブ 34708（OpenMM の nonbonded、yayoi01）と 34709（cuPotential、yayoi09）はどちらも RTX 3090、driver 595.84。ジョブ 34707 は yayoi42、NVIDIA GeForce RTX 4080（SM 8.9）、driver 610.57.04。RTX 5080 のノード（yayoi41）に投入したジョブは開始されず（開始の失敗が 21 回続き PBS が保留にした）、削除したため、Blackwell 世代の GPU は未検証である。
+
+### 1. T4 lysozyme L99A + ベンゼン（PDB 181L）
+
+タンパク質（162 残基）を chain A、ベンゼン（BNZ）を chain B とし、水、Cl⁻、HED は除いた。ベンゼンには環の水素 6 個を外向きの二等分線の方向に付け、GAFF2 と ABCG2 電荷（`antechamber -c abcg2 -nc 0`）で扱い、`parmchk2` は improper を 1 つ追加した。ff19SB、OPC、0.15 M NaCl、31,939 原子、正味の電荷 0。1UBQ の長時間計算の各段を距離の restraint なしで行い、続いて本計算 1 ns（2 セグメント、10 ps ごとにフレーム）と GB の MM/PBSA（`igb` 8、塩濃度 0.15 M、間隔 2 で 50 フレーム、残基ごとの分解）を行った。
+
+| | OpenMM の nonbonded（ジョブ 34708） | cuPotential（ジョブ 34709） |
+| --- | --- | --- |
+| `mdflow run`（prepare → mmpbsa） | exit 0、807 s | exit 0、775 s |
+| 本計算 md1 / md2 の ⟨T⟩（K） | 300.94 / 300.44 | 300.74 / 300.20 |
+| 本計算 md1 / md2 の ⟨EPtot⟩（kcal/mol） | −102,582 / −102,590 | −102,578 / −102,565 |
+| 本計算 md1 / md2 の密度（g/cm³） | 1.0370 / 1.0383 | 1.0376 / 1.0392 |
+| ΔG(GB) ± SEM（kcal/mol） | −16.40 ± 0.20 | −16.25 ± 0.18 |
+| ΔE(vdW)（kcal/mol） | −16.11 | −15.99 |
+| 本計算の速度（ns/day、出力値） | 395–404 | 480–594 |
+
+リガンドを含む系でも全段が完了し、結合エネルギーの差は 0.15 kcal/mol で、平均の標準誤差を合わせた値の 2 倍（0.54）に収まった。レプリカは各 1 本で、標準誤差は 50 フレームを独立とみなした値である。
+
+### 2. RTX 4080、driver 610.57.04（ジョブ 34707）
+
+2026-11-28 の RTX 3090 の節と同じ確認：
+
+- エネルギーと力の確認：同じ値（cuPotential の ΔE −0.103 kcal/mol、力の相対 RMS 1.2e-3。CUDA mixed は 2.2e-5）。
+- 最小化の診断：最小化前の構造で同じ食い違い（予測 −527 に対し −1,882 kJ/mol）。
+- 素の 10 ps の NVT：552 ns/day（OpenMM の nonbonded）に対し 1,343 ns/day（cuPotential）、2.43 倍。
+- cuPotential での 1UBQ の通し実行：exit 0、128 s。gate の温度 301.91 K、drift、電荷、restraint は PASS（短い NVT 段のため frames は想定どおり FAIL）。
+
+### この項目で確認していない事項
+
+- Blackwell 世代の GPU（RTX 5080）と R615 以降の driver。
+- より長い計算や複数レプリカでのリガンド複合体、PB の MM/PBSA、電荷を持つリガンドや柔軟なリガンド。
+
 ## 2026-11-30 — 長時間計算：OpenMM の nonbonded と cuPotential の比較（1UBQ、各 3 × 10 ns）
 
 **範囲。** `md.openmm.nonbonded: cupotential` による 10 ns の本計算（production）が、OpenMM 自身の nonbonded 力と同じ平均値を与えるか。計算機に pmemd が無いため、基準には同じエンジンと設定で nonbonded 力だけを替えた計算を用いた。
