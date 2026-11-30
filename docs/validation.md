@@ -7,6 +7,59 @@ showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct
 facts.
 
+## 2026-11-30 — Ligand complex, MM/PBSA and another driver (T4 lysozyme L99A + benzene; RTX 4080)
+
+**Scope.** cuPotential with a small-molecule ligand, `mdflow mmpbsa` on OpenMM
+trajectories, and cuPotential on a driver other than 595.84.
+
+**Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. PBS jobs
+34708 (OpenMM nonbonded, yayoi01) and 34709 (cuPotential, yayoi09), both RTX 3090,
+driver 595.84; job 34707 on yayoi42, NVIDIA GeForce RTX 4080 (SM 8.9), driver
+610.57.04. A job on an RTX 5080 node (yayoi41) never started (held by PBS after 21
+failed start attempts) and was deleted, so Blackwell GPUs remain untested.
+
+### 1. T4 lysozyme L99A + benzene (PDB 181L)
+
+Protein (162 residues) in chain A and benzene (BNZ) in chain B; waters, Cl⁻ and
+HED dropped. Benzene: six ring hydrogens added along the outward bisectors, GAFF2
+with ABCG2 charges (`antechamber -c abcg2 -nc 0`), `parmchk2` added one improper.
+ff19SB, OPC, 0.15 M NaCl, 31,939 atoms, net charge 0. The stages of the 1UBQ long
+runs without the distance restraint, then production 1 ns (2 segments, frames every
+10 ps) and GB MM/PBSA (`igb` 8, 0.15 M salt, 50 frames at interval 2, per-residue
+decomposition).
+
+| | OpenMM nonbonded (job 34708) | cuPotential (job 34709) |
+| --- | --- | --- |
+| `mdflow run` (prepare → mmpbsa) | exit 0, 807 s | exit 0, 775 s |
+| production md1 / md2 ⟨T⟩ (K) | 300.94 / 300.44 | 300.74 / 300.20 |
+| production md1 / md2 ⟨EPtot⟩ (kcal/mol) | −102,582 / −102,590 | −102,578 / −102,565 |
+| production md1 / md2 density (g/cm³) | 1.0370 / 1.0383 | 1.0376 / 1.0392 |
+| ΔG(GB) ± SEM (kcal/mol) | −16.40 ± 0.20 | −16.25 ± 0.18 |
+| ΔE(vdW) (kcal/mol) | −16.11 | −15.99 |
+| production speed (ns/day, as printed) | 395–404 | 480–594 |
+
+Every stage finished with the ligand, and the binding energies differ by 0.15
+kcal/mol, within twice the combined standard error of the mean (0.54). One
+replica each; the standard errors treat the 50 frames as independent.
+
+### 2. RTX 4080, driver 610.57.04 (job 34707)
+
+The checks of the 2026-11-28 RTX 3090 section:
+
+- Energy/force check: identical figures (cuPotential ΔE −0.103 kcal/mol, force
+  relative RMS 1.2e-3; CUDA mixed 2.2e-5).
+- Minimisation diagnosis: the same mismatch on the unminimised structure (−1,882
+  vs −527 kJ/mol predicted).
+- Bare 10 ps NVT: 552 ns/day (OpenMM nonbonded) vs 1,343 ns/day (cuPotential), 2.43×.
+- Full 1UBQ chain with cuPotential: exit 0 in 128 s; gate temperature 301.91 K,
+  drift, charge and restraints PASS (frames FAIL as expected for the short NVT stage).
+
+### Not checked in this entry
+
+- Blackwell GPUs (RTX 5080) and drivers R615 or later.
+- Ligand complexes over longer runs or several replicas, PB MM/PBSA, and charged or
+  flexible ligands.
+
 ## 2026-11-30 — Long runs: OpenMM nonbonded vs cuPotential (1UBQ, 3 × 10 ns each)
 
 **Scope.** Whether 10 ns production runs with `md.openmm.nonbonded: cupotential`
