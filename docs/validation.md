@@ -7,6 +7,65 @@ showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct
 facts.
 
+## 2026-11-30 — EPtot difference of cuPotential: six replicas and diagnostics (1UBQ)
+
+**Scope.** Follow-up to the long-run entry below: whether the lower EPtot with
+cuPotential is real, and where it comes from.
+
+**Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. NVIDIA
+GeForce RTX 3090: jobs 34762, 34793, 34794 and 34796 on yayoi01 (driver 595.84),
+job 34758 on yayoi28 (driver 610.57.04).
+
+### 1. Six replicas per condition (jobs 34794, 34796)
+
+Replicas 4–6 were run exactly as replicas 1–3 of the long-run entry (their own
+seeds) and pooled with them; same criterion, with n = 6.
+
+| observable | OpenMM: replica means | cuPotential: replica means | Δ (cup − omm) | 2σ of Δ | agree |
+| --- | --- | --- | --- | --- | --- |
+| T (K) | 300.49, 300.51, 300.34, 300.53, 300.61, 300.48 | 300.51, 300.60, 300.49, 300.45, 300.46, 300.50 | 0.01 | 0.08 | yes |
+| EPtot (kcal/mol) | −71,987.9, −71,982.5, −71,991.2, −71,986.3, −71,983.2, −71,979.3 | −71,995.6, −72,000.2, −71,995.8, −71,999.7, −71,992.1, −72,000.0 | −12.15 | 4.37 | **no** |
+| density (g/cm³) | 1.0264, 1.0262, 1.0262, 1.0260, 1.0263, 1.0260 | 1.0265, 1.0263, 1.0262, 1.0266, 1.0264, 1.0266 | 0.0003 | 0.0002 | **no** |
+| Cα RMSD (Å) | 1.53, 1.33, 1.35, 1.24, 1.23, 1.55 | 1.40, 1.23, 1.29, 1.21, 1.61, 1.49 | 0.00 | 0.17 | yes |
+| K11 NZ–E34 CD (Å) | 3.73, 3.89, 4.31, 4.73, 4.54, 4.76 | 6.85, 5.24, 4.21, 6.68, 5.04, 3.82 | 0.98 | 1.08 | yes |
+
+Every cuPotential replica has a lower EPtot than every OpenMM replica, so the
+difference is real: about −12 kcal/mol (0.02 % of EPtot), with a density higher by
+0.0003 g/cm³ (within the 0.002 g/cm³ bound). Temperature, Cα RMSD and the K11–E34
+distance agree.
+
+### 2. Where the difference is (jobs 34758, 34793)
+
+- All 5,400 production frames of the first three replicas evaluated with both
+  forces: the same-frame difference (cup − omm) averages 0.02 on OpenMM frames and
+  −0.26 on cuPotential frames (SD 2.0 kcal/mol) and is uncorrelated with
+  the energy, so reweighting predicts no shift. Evaluated with OpenMM, the
+  difference between the trajectories is in the direct-space nonbonded energy
+  (−9.2 ± 2.7 kcal/mol); reciprocal space +0.4 ± 0.2, bonded −0.8 ± 2.8.
+- Barostat trial moves (ΔV/V = ±0.1 %) give the same ΔU with both forces (mean
+  difference 0.06, SD 0.37 kcal/mol).
+- cuPotential's force error is almost all in water–water pairs (RMS 0.044
+  kcal/mol/Å; 0.007 for pairs involving the protein). It has no scaling bias
+  (slope of ΔF on F: 0 ± 2 × 10⁻⁵) and does not pull waters towards their
+  neighbours (net projection 0.0001 ± 0.0002 kcal/mol/Å). Moving single waters
+  2.0–5.0 Å from a neighbour, the force differences stay within noise.
+- Splitting the trajectory difference into protein–protein, protein–solvent and
+  solvent–solvent energies leaves errors of 14–31 kcal/mol, too large to locate it.
+
+### 3. A force error of the same size in OpenMM (job 34762)
+
+OpenMM's own nonbonded force with the PME tolerance loosened to 1 × 10⁻³ (force
+RMS error 0.034 kcal/mol/Å, close to cuPotential's), 3 × 10 ns: EPtot is **higher**
+by 13.1 kcal/mol and the density lower by 0.0016 g/cm³ than with the default
+tolerance. A force error of this size does not by itself lower EPtot; the
+direction depends on the kind of error.
+
+### Not checked in this entry
+
+- The mechanism by which cuPotential lowers EPtot.
+- Whether the shift changes properties beyond those in the table (for example
+  water structure or ligand binding free energies).
+
 ## 2026-11-30 — Ligand complex, MM/PBSA and another driver (T4 lysozyme L99A + benzene; RTX 4080)
 
 **Scope.** cuPotential with a small-molecule ligand, `mdflow mmpbsa` on OpenMM
