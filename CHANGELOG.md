@@ -23,6 +23,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `nv_openmm_plugin`; config validation enforces CUDA and the 5e-4 PME tolerance.
   Minimisation uses OpenMM's own nonbonded force (cuPotential's energy and forces
   disagree on clashing starting structures); MD segments use cuPotential.
+- **Disulfides in `prepare`**: the Cys pairs of PDB `SSBOND` / mmCIF `disulf` records
+  become `CYX` and are bonded with tleap `bond` lines; tleap reads a copy numbered 1, 2, …
+  in file order so insertion codes and repeated numbers cannot misaddress a residue. The
+  final check requires exactly the declared number of S–S bonds, each at most 2.5 Å.
+  `LINK`, `covale` and inter-residue `CONECT` are still rejected. The trypsin example
+  (`examples/trypsin_benzamidine`) now prepares.
 - `skills/md-flow/engines.md`; optional extras `openmm` and `cupotential`;
   `tests/test_openmm_engine.py` and the sander/OpenMM single-point parity test
   `tests/integration/test_openmm_parity.py`; `docs/validation.md`.
