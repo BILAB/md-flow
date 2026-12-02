@@ -7,6 +7,53 @@ showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct
 facts.
 
+## 2026-12-02 — Charged ligand: trypsin + benzamidinium, 3 × 10 ns and PB MM/PBSA
+
+**Scope.** Whether OpenMM's nonbonded force and cuPotential give the same structure
+and binding energy for a protein with a charged ligand, after the EPtot difference
+of the 1UBQ entries below.
+
+**System.** Bovine β-trypsin (223 residues, six disulfides) with benzamidinium (+1),
+PDB 3PTB; Ca²⁺ and crystal waters removed. Benzamidinium is GAFF2 with ABCG2 charges
+(not further validated; both conditions use the same parameters). ff19SB, OPC,
+10 Å buffer, 0.15 M NaCl: 33,609 atoms. The topology was built once, with the six
+S–S bonds declared to tleap, and used unchanged by both conditions; it is identical
+in S–S pairs and in the numbers of atoms, bonds, angles and dihedrals to what
+`prepare` builds with disulfide support (#3).
+
+**Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. NVIDIA
+GeForce RTX 3090, driver 610.57.04: job 35503 (OpenMM nonbonded, yayoi28); jobs
+35504 and 35514 (cuPotential, yayoi29).
+
+**Protocol.** The MD settings of the 1UBQ long-run entry (3 replicas × 10 ns, frames
+every 10 ps, first 1 ns discarded, same criterion). MM/PBSA with `method: pb`
+(mbondi radii, ionic strength 0.15 M), 90 frames per replica (1–10 ns, every 100 ps).
+
+| observable | OpenMM: replica means | cuPotential: replica means | Δ (cup − omm) | 2σ of Δ | agree |
+| --- | --- | --- | --- | --- | --- |
+| T (K) | 300.56, 300.40, 300.45 | 300.46, 300.59, 300.41 | 0.01 | 0.14 | yes |
+| EPtot (kcal/mol) | −104,697.6, −104,737.3, −104,726.2 | −104,728.0, −104,718.4, −104,713.8 | 0.27 | 25.12 | yes |
+| density (g/cm³) | 1.0447, 1.0450, 1.0449 | 1.0449, 1.0450, 1.0450 | 0.0001 | 0.0002 | yes |
+| Cα RMSD (Å) | 0.97, 0.92, 1.11 | 0.93, 1.06, 1.24 | 0.08 | 0.21 | yes |
+| ligand heavy-atom RMSD (Å) | 0.81, 0.69, 0.69 | 0.97, 0.70, 0.96 | 0.14 | 0.20 | yes |
+| Asp189 CG – amidine C (Å) | 3.92, 3.98, 3.99 | 4.26, 3.99, 3.98 | 0.12 | 0.19 | yes |
+| ΔG PB (kcal/mol) | −22.73, −14.88, −17.61 | −12.31, −16.86, −17.41 | 2.88 | 5.62 | yes |
+
+All observables agree. Benzamidinium stays in the S1 pocket with its salt bridge to
+Asp189 (3.89 Å in the crystal). The replica spread of EPtot and ΔG is large, so this
+system cannot resolve a difference of the size seen for 1UBQ (−12 kcal/mol in EPtot).
+Speed: OpenMM 430–432 ns/day, cuPotential 517–522 ns/day.
+
+One cuPotential segment (replica 1, the eighth 1 ns segment, job 35504) died with
+a segmentation fault while starting. Restarted from the same restart file (job
+35514), it ran to the end; the crash did not recur.
+
+### Not checked in this entry
+
+- ΔG differences smaller than about 6 kcal/mol, or EPtot differences smaller than
+  about 25 kcal/mol, for this system.
+- What triggers the cuPotential segmentation fault.
+
 ## 2026-11-30 — EPtot difference of cuPotential: six replicas and diagnostics (1UBQ)
 
 **Scope.** Follow-up to the long-run entry below: whether the lower EPtot with
