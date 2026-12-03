@@ -5,6 +5,29 @@ showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct
 facts.
 
+## 2026-12-03 — cuPotential on a Blackwell GPU (RTX 5080)
+
+**Scope.** Whether the OpenMM engine and cuPotential run on a Blackwell GPU, which
+the 2026-11-30 entry could not test (the job on yayoi41 never started).
+
+**Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. PBS job
+35813 on yayoi38, NVIDIA GeForce RTX 5080 (SM 12.0), driver 595.84.
+
+The checks of the 2026-11-28 RTX 3090 section:
+
+- Energy/force check: identical figures (cuPotential ΔE −0.103 kcal/mol, force
+  relative RMS 1.2e-3; CUDA mixed 2.2e-5).
+- Minimisation diagnosis: the same mismatch on the unminimised structure (−1,882
+  vs −527 kJ/mol predicted).
+- Bare 10 ps NVT: 648 ns/day (OpenMM nonbonded) vs 1,258 ns/day (cuPotential), 1.94×.
+- Full 1UBQ chain with cuPotential: exit 0 in 99 s; gate temperature 304.01 K,
+  drift, charge and restraints PASS (frames FAIL as expected for the short NVT stage).
+
+### Not checked in this entry
+
+- Drivers R615 or later (NVIDIA's stated minimum for GeForce).
+- Long runs on Blackwell GPUs.
+
 ## 2026-12-02 — Charged ligand: trypsin + benzamidinium, 3 × 10 ns and PB MM/PBSA
 
 **Scope.** Whether OpenMM's nonbonded force and cuPotential give the same structure
