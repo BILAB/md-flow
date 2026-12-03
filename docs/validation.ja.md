@@ -4,6 +4,24 @@
 
 mdflow を確認するために何を、どこで、どの版で実行し、何が分かったかの記録。各項目には**確認していない**事項も挙げる。新しいエンジン、プラットフォーム、リリース候補ごとに項目を追加する。古い項目は事実の訂正を除いて編集しない。
 
+## 2026-12-03 — Blackwell 世代の GPU（RTX 5080）での cuPotential
+
+**範囲。** 2026-11-30 の項目で確かめられなかった（yayoi41 のジョブが開始されなかった）Blackwell 世代の GPU で、OpenMM エンジンと cuPotential が動くか。
+
+**環境。** コードは 3f2c186、conda 環境は 2026-11-28 の項目と同じ。PBS ジョブ 35813 は yayoi38、NVIDIA GeForce RTX 5080（SM 12.0）、driver 595.84。
+
+2026-11-28 の RTX 3090 の節と同じ確認：
+
+- エネルギーと力の確認：数値は同じ（cuPotential の ΔE −0.103 kcal/mol、力の相対 RMS 1.2e-3。CUDA mixed は 2.2e-5）。
+- 最小化の診断：最小化前の構造で同じ食い違い（−1,882 kJ/mol、予測は −527 kJ/mol）。
+- 素の 10 ps NVT：648 ns/日（OpenMM の nonbonded）と 1,258 ns/日（cuPotential）、1.94 倍。
+- cuPotential での 1UBQ の全段：99 s で終了コード 0。gate の温度は 304.01 K、ドリフト・電荷・拘束は PASS（frames は短い NVT 段のため想定どおり FAIL）。
+
+### この項目で確かめていないこと
+
+- R615 以降の driver（NVIDIA が GeForce に示す最低版）。
+- Blackwell 世代の GPU での長時間計算。
+
 ## 2026-12-02 — 電荷のあるリガンド：trypsin＋benzamidinium、3 × 10 ns と PB 法の MM/PBSA
 
 **範囲。** 下の 1UBQ の項目の EPtot の差を受けて、電荷のあるリガンドを持つタンパク質で、OpenMM の非結合力と cuPotential が同じ構造と結合エネルギーを与えるかを調べた。
