@@ -266,9 +266,8 @@ Both are plain AMBER files that any tool reading `parm7`/`rst7` takes as is.
 The current enzyme evaluation uses three systems, three independent replicas
 per system, and 10 ns unrestrained production per replica. See
 [benchmark.md](benchmark.md) for completed stages, models, tests and limits.
-The trypsin input preserves six disulfide annotations and is rejected by
-automatic preparation; it is an unsupported-bond example, not evidence of a
-correctly bonded MD calculation. Validate the actual system, force-field
+The trypsin input carries six disulfide annotations, which `prepare` turns into
+S–S bonds (see the footgun list below). Validate the actual system, force-field
 combination and protocol used for scientific conclusions.
 
 ### engine selection
@@ -317,11 +316,12 @@ What can still stop or mislead a run, and what to do about it.
   temperature is one sample, so a system of a few thousand atoms may fail it by chance; the
   solute CA RMSD limit (2 Å) compares the final equilibration structure with the minimized one.
 - **Changing only a restraint's `comment`** changes `disang.rst`, so finished stages refuse to resume.
-- **A `bond` between residues cannot be declared** (a disulfide, a bonded metal site): tleap
-  does not bond `CYX` residues by itself and ends without an error. Count the S–S bonds
-  after `prepare` (`skills/md-flow/prepare_system.md`). `prepare` rejects explicit
-  PDB SSBOND/LINK and mmCIF disulf/covale declarations. Use a separately prepared,
-  bond-validated AMBER topology for those inputs. A metal LINK must be resolved
+- **Disulfides are bonded only when the input declares them** (PDB `SSBOND`, mmCIF
+  `struct_conn` `disulf`): `prepare` renames those Cys to `CYX`, writes a tleap `bond` for
+  each pair and stops unless the final topology has exactly that many S–S bonds, each at
+  most 2.5 Å. An undeclared disulfide stays two free Cys. Other inter-residue bonds
+  (PDB `LINK`, mmCIF `covale`, inter-residue `CONECT`) are rejected: use a separately
+  prepared, bond-validated AMBER topology for those inputs. A metal LINK must be resolved
   explicitly; an mmCIF metal-coordination annotation is not a covalent bond.
 - **An interrupted `--force` rerun** (a stage, or `prepare`) must be redone with `--force`
   before resuming. Before changing outputs, mdflow writes `.recompute_incomplete.json` and

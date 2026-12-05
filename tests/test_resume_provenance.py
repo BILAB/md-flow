@@ -313,7 +313,7 @@ def test_forced_prepare_failure_blocks_next_run_and_preserves_previous_outputs(t
     monkeypatch.setitem(__import__("sys").modules, "parmed", fake)
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setattr(topology, "_gmx_exec", lambda: "gmx")
-    monkeypatch.setattr(topology, "_check_final_topology", lambda *a: {"atoms": 1})
+    monkeypatch.setattr(topology, "_check_final_topology", lambda *a, **k: {"atoms": 1})
 
     def leap(script, cwd):
         if stop == "build":

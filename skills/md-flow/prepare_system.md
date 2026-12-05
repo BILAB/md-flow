@@ -99,7 +99,7 @@ numbers are PDF pages of the Amber24 manual).
 | histidine | a plain `HIS` becomes `HIE` (p.226) | rename every atom of each His that matters to `HID`, `HIE` or `HIP` (PROPKA, H++, your own judgement) | the residue names in `a_top/complex.pdb` |
 | alternate locations | location `A` is kept (p.226) | hand in the conformer you want | no altloc letters left in `input.pdb` |
 | chain breaks and ends | a missing `TER` fuses the pieces; a `TER` without caps leaves charged termini (pp.226–229) | `TER` at every break, `ACE`/`NME` where the ends should not be charged; missing residues are not rebuilt | terminal residues in `complex.pdb`; the net charge in `prepare_summary.json` |
-| disulfide | `CYX` residues are not bonded by tleap, and it ends with `Errors = 0` | mdflow cannot declare a `bond`: a protein with disulfides is a known limit for now | count the S–S bonds (below) against the deposited `SSBOND` records |
+| disulfide | the pairs declared in the input (PDB `SSBOND`, mmCIF `disulf`) become `CYX` and are bonded; an undeclared pair stays two free Cys | keep the `SSBOND` / `disulf` records; add one for a disulfide the deposit lacks | `prepare` stops unless the S–S bond count equals the declared pairs, each ≤ 2.5 Å; `prepare_summary.json` lists `disulfides` (count them as below) |
 | crystal waters | tleap moves them behind the solute; they are not position-restrained | keep those the chemistry needs; restrain one by index after `prepare` (`distance_restraints.md`) | its residue index in `complex.parm7` |
 | ions | Mg, Zn count as solute, `NA`/`CL`/`K` as solvent; a salt ion listed before a ligand stops `equilibrate` | list salt ions after the ligand, or drop them | — |
 
