@@ -6,7 +6,7 @@ AMBER-force-field molecular dynamics for enzyme–substrate complexes (run with
 pmemd, sander or OpenMM, optionally accelerated by NVIDIA cuPotential), with trajectory
 analysis, MM/PBSA, native-frame snapshot sampling, and reproducible reports.
 The public agent skill is **md-flow**; the Python package and CLI are `mdflow`.
-Structure prediction and docking belong to the separate **enzyme-rx-pair** skill.
+Structure prediction and docking belong to the separate **enzy-rx-pair** skill.
 MD uses `system.yaml`; analysis uses an explicit `analysis.yaml` with atom masks,
 trajectory windows, and chemistry-specific criteria.
 

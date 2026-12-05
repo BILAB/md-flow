@@ -6,7 +6,7 @@
 OpenMM のいずれかで実行でき、NVIDIA cuPotential で高速化することもできます。トラジェクトリ解析、
 MM/PBSA、元のフレームからのスナップショット採取、再現可能な報告書の作成も行います。
 公開している agent skill は **md-flow**、Python パッケージと CLI は `mdflow` です。
-構造予測とドッキングは別の **enzyme-rx-pair** skill が扱います。
+構造予測とドッキングは別の **enzy-rx-pair** skill が扱います。
 MD は `system.yaml` を使い、解析は原子マスク、トラジェクトリの区間、化学種に固有の基準を
 明示した `analysis.yaml` を使います。
 

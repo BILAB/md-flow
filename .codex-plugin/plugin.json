@@ -7,7 +7,7 @@
   "interface": {
     "displayName": "MD Flow",
     "shortDescription": "Enzyme MD and analysis",
-    "longDescription": "Prepare enzyme–substrate complexes, run AMBER MD, analyze RMSD, RMSF, PCA, NAC and MM/PBSA, sample native frames, and generate traceable reports. Structure prediction belongs to enzyme-rx-pair.",
+    "longDescription": "Prepare enzyme–substrate complexes, run AMBER MD, analyze RMSD, RMSF, PCA, NAC and MM/PBSA, sample native frames, and generate traceable reports. Structure prediction belongs to enzy-rx-pair.",
     "developerName": "mdflow contributors",
     "category": "Education & Research"
   }
