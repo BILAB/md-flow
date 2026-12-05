@@ -53,7 +53,8 @@ error, not silently ignored.
 | `cut` | PME real-space cutoff; long-range dispersion correction on |
 | `ntr=1`, `restraintmask`, `restraint_wt`, `-ref` | `CustomExternalForce` `k·|x−x0|²` (AMBER form, no ½), minimum-image |
 | `nmropt=1`, `DISANG` `&rst` | `CustomBondForce` (2 atoms) / `CustomAngleForce` (3 atoms) with AMBER's flat-bottom, linear-tail shape |
-| `ntpr`, `ntwx`, `ntwr`, `iwrap`, `DUMPAVE` | pmemd-style `.out`, NetCDF trajectory, ASCII restart with time and velocities, restraint trace |
+| `ntpr`, `ntwx`, `ntwr`, `iwrap`, `DUMPAVE` | pmemd-style `.out`, NetCDF trajectory, restart with time and velocities, restraint trace |
+| `ntxo` | restart format as in pmemd: NetCDF (`ntxo=2`, the default) or ASCII (`ntxo=1`, set by the minimisation templates) |
 
 Differences to know:
 
@@ -69,8 +70,9 @@ Differences to know:
 - **The minimiser** is L-BFGS rather than pmemd's steepest descent then
   conjugate gradient (`ntmin=1`, `ncyc`), so `min_summary.json` reports the same
   fields from a different algorithm.
-- **Restarts** are ASCII `rst7` (pmemd writes NetCDF restarts); every AMBER tool
-  and ParmEd reads both.
+- **ASCII restarts** (`ntxo=1`) cannot hold a coordinate below −1000 Å or from
+  10000 Å up. The engine stops with an error instead of writing such a file;
+  MD segments write NetCDF restarts, which have no such limit.
 - **Changing only `md.openmm`** does not change the `.in` files, so finished
   segments are reused. The settings each segment ran with are in its
   `run_record.jsonl` (`argv`) and at the top of its `.out`.

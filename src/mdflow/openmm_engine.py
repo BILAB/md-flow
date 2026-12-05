@@ -15,7 +15,8 @@ a segment runs; this module reads the subset of it that mdflow writes
     cut                               -> PME real-space cutoff
     ntr=1, restraintmask, restraint_wt-> CustomExternalForce, reference from -ref
     nmropt=1, DISANG (&rst)           -> CustomBondForce / CustomAngleForce
-    ntpr, ntwx, ntwr, DUMPAVE         -> pmemd-style .out, NetCDF, ASCII rst7, trace
+    ntpr, ntwx, ntwr, DUMPAVE         -> pmemd-style .out, NetCDF trajectory, restart, trace
+    ntxo                              -> restart format: 2 NetCDF (pmemd's default), 1 ASCII
 
 Energies printed in the .out are kcal/mol, lengths Angstrom, as pmemd prints them.
 Run `python -m mdflow.openmm_engine --help` for the engine options.
@@ -102,13 +103,19 @@ def write_rst7(path: str, xyz_A: np.ndarray, vel_Aps: Optional[np.ndarray], box:
                t_ps: float, title: str) -> None:
     """ASCII AMBER restart (title; natom and time; 6F12.7 coordinates, velocities in
     AMBER units of A/(1/20.455 ps), box). Written by hand because ParmEd's ASCII
-    writer always records time 0, and mdflow checks the restart time."""
+    writer always records time 0, and mdflow checks the restart time. A value below
+    -1000 or from 10000 up is wider than its field and would be read back as other
+    numbers, so it is an error here; write_ncrst has no such limit."""
     xyz = np.asarray(xyz_A, dtype=float).reshape(-1, 3)
     natom = len(xyz)
 
     def rows(values: np.ndarray) -> List[str]:
-        flat = values.reshape(-1)
-        return ["".join(f"{v:12.7f}" for v in flat[i:i + 6]) for i in range(0, len(flat), 6)]
+        fields = [f"{v:12.7f}" for v in values.reshape(-1)]
+        wide = [f for f in fields if len(f) != 12]
+        if wide:
+            raise ValueError(f"{wide[0].strip()} does not fit the F12.7 field of an ASCII restart; "
+                             "write a NetCDF restart instead (ntxo=2)")
+        return ["".join(fields[i:i + 6]) for i in range(0, len(fields), 6)]
 
     lines = [title[:80], f"{natom:6d}{t_ps:15.7e}" if natom > 99999 else f"{natom:5d}{t_ps:15.7e}"]
     lines += rows(xyz)
@@ -120,6 +127,42 @@ def write_rst7(path: str, xyz_A: np.ndarray, vel_Aps: Optional[np.ndarray], box:
     with open(tmp, "w") as fh:
         fh.write("\n".join(lines) + "\n")
     os.replace(tmp, path)
+
+
+def write_ncrst(path: str, xyz_A: np.ndarray, vel_Aps: Optional[np.ndarray], box: Optional[List[float]],
+                t_ps: float, title: str) -> None:
+    """NetCDF AMBER restart, the format pmemd writes for ntxo=2: double precision
+    with no field width, so atoms that diffused far from the origin in a stage that
+    does not wrap coordinates (iwrap=0) are kept exactly."""
+    from .topology import _evict_amber_parmed
+    _evict_amber_parmed()
+    from parmed.amber import NetCDFRestart
+    xyz = np.asarray(xyz_A, dtype=float).reshape(-1, 3)
+    tmp = f"{path}.part"
+    rst = NetCDFRestart.open_new(tmp, len(xyz), box is not None, vel_Aps is not None, title=title)
+    try:
+        rst.coordinates = xyz
+        if vel_Aps is not None:
+            rst.velocities = np.asarray(vel_Aps, dtype=float).reshape(-1, 3)
+        if box is not None:
+            rst.box = np.asarray(box, dtype=float)
+        rst.time = t_ps
+    finally:
+        rst.close()
+    os.replace(tmp, path)
+
+
+def write_restart(path: str, xyz_A: np.ndarray, vel_Aps: Optional[np.ndarray],
+                  box: Optional[List[float]], t_ps: float, title: str, ntxo: int) -> None:
+    """Write the restart in the format pmemd's ntxo selects."""
+    (write_ncrst if ntxo == 2 else write_rst7)(path, xyz_A, vel_Aps, box, t_ps, title)
+
+
+def _ntxo(mdin: MdIn) -> int:
+    ntxo = int(mdin.get("ntxo", 2))
+    if ntxo not in (1, 2):
+        raise ValueError(f"ntxo={ntxo}: only 1 (ASCII restart) and 2 (NetCDF restart) are supported")
+    return ntxo
 
 
 def _box_lengths_angles(vectors_nm) -> List[float]:
@@ -316,6 +359,7 @@ def run(args) -> None:
         raise ValueError("only isotropic pressure coupling (ntp=1) is supported")
     if int(mdin.get("ioutfm", 1)) != 1 and args.x and int(mdin.get("ntwx", 0)) > 0:
         raise ValueError("only NetCDF trajectories (ioutfm=1) are supported")
+    _ntxo(mdin)
 
     out = Out(Path(args.o))
     out.line("")
@@ -476,8 +520,8 @@ def _minimize(args, mdin, context, rep, out, natom, t0, masses, frozen) -> None:
     e = rep.energies()
     out.line(f" RESTRAINT  = {e['restraint']:>14.4f}")
     if args.r:
-        write_rst7(args.r, _positions_A(context, False), None, _box(context), t0,
-                   "mdflow OpenMM minimization")
+        write_restart(args.r, _positions_A(context, False), None, _box(context), t0,
+                      "mdflow OpenMM minimization", _ntxo(mdin))
     if args.inf:
         Path(args.inf).write_text(f" NSTEP = {nstep}  ENERGY = {energy:.4f}  RMS = {rms:.4E}  GMAX = {gmax:.4E}\n")
 
@@ -492,6 +536,7 @@ def _dynamics(args, mdin, context, integrator, barostat, rep, out, natom, t0, nm
     ntwr = int(mdin.get("ntwr", nstlim))
     ntwr = nstlim if ntwr <= 0 else ntwr
     wrap = int(mdin.get("iwrap", 0)) == 1
+    ntxo = _ntxo(mdin)
     dump = dumpfreq(mdin) if nmr and "DUMPAVE" in mdin.files else None
     ramp = temp0_schedule(mdin)
     temp0 = float(mdin.get("temp0", 300.0))
@@ -568,8 +613,8 @@ def _dynamics(args, mdin, context, integrator, barostat, rep, out, natom, t0, nm
         if step % ntwr == 0 or step == nstlim:
             s = context.getState(getPositions=True, getVelocities=True)
             vel = s.getVelocities(asNumpy=True).value_in_unit(unit.nanometer / unit.picosecond) * 10.0
-            write_rst7(args.r, _positions_A(context, wrap), vel, _box(context), t_ps,
-                       "mdflow OpenMM restart")
+            write_restart(args.r, _positions_A(context, wrap), vel, _box(context), t_ps,
+                          "mdflow OpenMM restart", ntxo)
     elapsed = time.time() - t_md
     if traj is not None:
         traj.close()
@@ -620,7 +665,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("-p", required=True, help="parm7")
     p.add_argument("-c", required=True, help="starting coordinates (rst7)")
     p.add_argument("-ref", help="positional-restraint reference (rst7)")
-    p.add_argument("-r", required=True, help="restart to write (ASCII rst7)")
+    p.add_argument("-r", required=True, help="restart to write (NetCDF; ASCII when ntxo=1)")
     p.add_argument("-x", help="trajectory to write (NetCDF)")
     p.add_argument("-inf", help="mdinfo")
     p.add_argument("--platform", default="auto", choices=["auto", "CUDA", "OpenCL", "CPU", "Reference"])

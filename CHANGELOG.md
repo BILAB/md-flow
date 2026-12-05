@@ -11,7 +11,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **OpenMM engine** (`md.engine: openmm`). `python -m mdflow.openmm_engine` takes
   pmemd's command line, reads the rendered `.in` and DISANG files
   (`mdflow.amber_input`) and writes pmemd-shaped `.out`, NetCDF trajectories,
-  restraint traces and ASCII restarts that keep time and velocities, so every
+  restraint traces and restarts that keep time and velocities (NetCDF, or ASCII
+  for `ntxo=1`, as pmemd writes them), so every
   stage, resume/provenance check, the gate and the analysis run unchanged.
   Covers minimisation (with `ibelly`), Langevin dynamics with the `TEMP0` ramp,
   Monte Carlo NPT, positional restraints and NMR distance/angle restraints in

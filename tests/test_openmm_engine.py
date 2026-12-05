@@ -119,6 +119,47 @@ def test_rst7_writer_keeps_time_and_velocities(tmp_path):
     assert list(r.box) == [30, 31, 32, 90, 90, 90]
 
 
+def test_ncrst_writer_keeps_atoms_far_from_the_origin(tmp_path):
+    pytest.importorskip("parmed")
+    import parmed
+    from mdflow.openmm_engine import write_ncrst
+    xyz = np.array([[-1500.1234567, 12000.7654321, 0.5], [1.0, 2.0, 3.0]])
+    vel = np.random.default_rng(2).normal(size=(2, 3))
+    write_ncrst(str(tmp_path / "x.rst7"), xyz, vel, [30, 31, 32, 90, 90, 90], 123.456, "t")
+    r = parmed.amber.Rst7.open(str(tmp_path / "x.rst7"))
+    assert r.time == pytest.approx(123.456)
+    assert np.allclose(np.asarray(r.coordinates).reshape(-1, 3), xyz, atol=1e-9)
+    assert np.allclose(np.asarray(r.velocities).reshape(-1, 3), vel, atol=1e-9)
+    assert np.allclose(r.box, [30, 31, 32, 90, 90, 90])
+
+
+def test_ascii_rst7_writer_rejects_values_wider_than_the_field(tmp_path):
+    from mdflow.openmm_engine import write_rst7
+    box = [30, 30, 30, 90, 90, 90]
+    for bad in (-1000.0, 10000.0):
+        with pytest.raises(ValueError, match="ntxo=2"):
+            write_rst7(str(tmp_path / "x.rst7"), np.array([[bad, 0.0, 0.0]]), None, box, 0.0, "t")
+    assert not (tmp_path / "x.rst7").exists()
+    write_rst7(str(tmp_path / "x.rst7"), np.array([[-999.5, 9999.5, 0.0]]), None, box, 0.0, "t")
+
+
+def test_restart_format_follows_ntxo(tmp_path):
+    pytest.importorskip("parmed")
+    from mdflow.openmm_engine import _ntxo, write_restart
+    xyz, box = np.zeros((2, 3)), [30, 30, 30, 90, 90, 90]
+    for ntxo, magic in ((2, b"CDF"), (1, b"t\n ")):
+        path = tmp_path / f"ntxo{ntxo}.rst7"
+        write_restart(str(path), xyz, None, box, 0.0, "t", ntxo)
+        assert path.read_bytes().startswith(magic)
+    # pmemd's default (NetCDF) when the template leaves ntxo out; minimisation sets ntxo=1
+    assert _ntxo(parse_mdin("t\n &cntrl\n  imin=0,\n /\n")) == 2
+    assert _ntxo(parse_mdin(render.render("min2.in.j2", {"nmropt": 0, "maxcyc": 50, "ncyc": 25,
+                                                         "nstlim": 50, "ntpr": 10, "ntwr": 50,
+                                                         "disang": "d", "dumpave": "x"}))) == 1
+    with pytest.raises(ValueError, match="ntxo=0"):
+        _ntxo(parse_mdin("t\n &cntrl\n  imin=0, ntxo=0,\n /\n"))
+
+
 def test_openmm_restraint_forces_match_amber_formula():
     mm = pytest.importorskip("openmm")
     from openmm import unit
