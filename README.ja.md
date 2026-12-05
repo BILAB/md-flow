@@ -20,8 +20,8 @@ conda activate mdflow
 pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optional
 ```
 
-`conda-env.yml` は AmberTools（tleap、antechamber、cpptraj、sander、MMPBSA.py）と
-GROMACS（`gmx`。`prepare` がイオンの配置に使います）をインストールします。
+`conda-env.yml` を使うと、AmberTools（tleap、antechamber、cpptraj、sander、MMPBSA.py）と
+GROMACS（`gmx`。`prepare` がイオンの配置に使います）がインストールされます。
 
 **pmemd は conda にありません。** pmemd は AmberTools とは別に配布されています（非商用は無料、
 <https://ambermd.org/GetAmber.php>）。インストールして、その `amber.sh` を source してください。
@@ -47,7 +47,7 @@ source /path/to/pmemd/amber.sh        # pmemd, pmemd.cuda_SPFP, pmemd.MPI
 export GMX=/path/to/gromacs/bin/gmx   # optional: another gmx
 ```
 
-### AMBER の版の選び方
+### AMBER のバージョンの選び方
 
 - 環境で使える**最新の AmberTools と pmemd を使ってください。**
   pmemd は 2 年ごとに公開されます（AmberTools 25 + pmemd 24、
@@ -82,7 +82,7 @@ mdflow status -c mysys/system.yaml
 
 **平衡化の判定（gate）。** rest_pr、pre_pr、production の前に、終わった平衡化を
 その出力ファイルから検査します。検査項目は、使われた位置拘束のマスク、最終温度（`temp_final` から
-15 K 以内）、最小化した構造からの溶質の CA RMSD（< 2 Å）、正味の電荷、すべての拘束が
+15 K 以内）、エネルギー最小化した構造からの溶質の CA RMSD（< 2 Å）、正味の電荷、すべての拘束が
 書き出されて記録されたこと、NPT の段を通じて 50 フレーム以上が保存されたことです。1 つでも
 満たさなければ実行は停止し、`c_eq/gate.json` にすべての項目が記録されます。基準は `md.gate` で
 変更し（キーは `defaults.py` にあります）、`mdflow gate -c system.yaml` で再検査するか、
@@ -92,7 +92,7 @@ mdflow status -c mysys/system.yaml
 production ではさらに、最後のステップ、トラジェクトリの原子数とフレーム数、座標が有限であること、
 native の時刻の並びも検査します。同じコマンドを再実行すると、最初の未完了のセグメントから続けます。
 再利用するには、生成した入力と拘束が一致し、記録したトポロジーと前の段のリスタートファイルの
-ハッシュが現在のファイルと一致する必要があります。来歴が欠けている、または一致しない場合は、
+ハッシュが現在のファイルのハッシュと一致する必要があります。来歴が欠けている、または一致しない場合は、
 段に応じた再実行の指示を示して停止します。`--from` より前の前提の段にも同じ規則が適用されます。
 1 つの段をやり直すには `mdflow run --from STAGE --to STAGE --force` を使います。`--force` だけを
 付けると、すべてのレプリカで prepare 以降のすべての段をやり直します。強制実行では古い出力を
@@ -103,7 +103,7 @@ native の時刻の並びも検査します。同じコマンドを再実行す�
 出力を解析しなくても監視の道具が読める 2 つのファイルがあります。`run.log` には 1 行に 1 つの
 JSON オブジェクトが追記されます。中身は `ts`、`event`、`stage`、`segment` と、イベント
 （`pipeline_start`、`stage_start`、`segment_start`、`segment_done`、
-`stage_done`、`stage_skipped`、`gate`、`failed`、`pipeline_done`）ごとの項目です。`status.json` は
+`stage_done`、`stage_skipped`、`gate`、`failed`、`interrupted`、`pipeline_done`）ごとの項目です。`status.json` は
 変化のたびに書き直され、`state`（`running`、`failed`、`done` のいずれか）、`stage`、`segment`、
 `updated`、`host`、`pid`、失敗した場合は `error`（その種類とメッセージ）を持ちます。失敗した
 レプリカは自分のディレクトリのファイルにだけ現れるため、
@@ -156,7 +156,7 @@ hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own prof
 `ions_frcmod` も必要です（TIP3P では `TIP3PBOX`、`frcmod.tip3p`、`frcmod.ionsjc_tip3p`）。
 指定しないと、水の箱とイオンのパラメータが OPC のままになるため、mdflow は読み込みの時点で停止します。
 
-### `input.pdb` には溶質を指定
+### `input.pdb` には溶質の構造を指定
 
 `prepare` は `input.pdb` を `a_top/complex.cif` にコピーし、`equilibrate` の段はこのファイルから
 位置拘束のマスクを `:1-{n_solute_residues} & !@H=` として決めます。残基数は
@@ -206,7 +206,7 @@ restraints:
 変換した 85–135° の範囲は（C=O を 1.239 Å として）、r = 3.40 Å では 94–156°、r = 3.76 Å では
 78–123° になります。また、抜け道も残ります。角度を 75° に保ったまま r を 3.83 Å まで伸ばしても
 1–3 距離の下限は同じように満たされるため、代わりの距離拘束を強めても角度は固定されず、
-*距離*のほうが範囲の外へずれます。これは、3 原子の形式を加える前に実際の計算で観察されました。
+*距離*のほうが範囲の外へずれます。
 
 ### 知っておくとよい平衡化の設定
 
@@ -219,12 +219,12 @@ restraints:
 ## 対象：AMBER 力場のみ
 
 このパッケージは **AMBER 力場の系統**（タンパク質は `ff19SB`、リガンドは既定で
-`GAFF2` / ABCG2、水は `OPC`）を対象とし、`pmemd` で実行して
-`MMPBSA.py` で解析します。GROMACS と CHARMM は、意図して別の MD エンジンとして
-組み込んでいません。MM/PBSA は本来 AMBER のものであり、2 つ目のエンジンを加えると
-テンプレート・拘束・トポロジーの扱う範囲が倍になる一方で、得られる利点はわずかなためです。
+`GAFF2` / ABCG2、水は `OPC`）を対象とし、`pmemd`、`sander`、OpenMM の
+いずれかで実行して `MMPBSA.py` で解析します。GROMACS と CHARMM は、意図して別の MD エンジンとして
+組み込んでいません。MM/PBSA は本来 AMBER のものであり、専用の入力が必要なエンジンを加えると
+扱うテンプレート・拘束・トポロジーの範囲が倍になる一方で、得られる利点はわずかなためです。
 
-RESP と AM1-BCC も、求めに応じて使えます。GAFF2/RESP を使うか、
+RESP と AM1-BCC も、求めに応じて使うことができます。GAFF2/RESP を使うか、
 `forcefield.general: gaff` で文書化された GAFF/AM1-BCC の組み合わせを使ってください。
 各モデルの電荷・原子タイプ・結合パラメータは組にしたまま使います。RESP の HF/ESP 計算は
 PySCF で行い、続けて AmberTools の `resp` を使うこともできます。ただし、バックエンドが同等だと
@@ -250,16 +250,15 @@ mdflow run -c system.yaml --to prepare     # a_top/complex.parm7 + complex.rst7 
 mdflow run -c system.yaml --to equilibrate # also repNN/c_eq/md8.rst7 (last eq stage)
 ```
 
-どちらも通常の AMBER のファイルなので、`parm7`/`rst7` を読む道具ならそのまま使えます。
+どちらも通常の AMBER のファイルなので、`parm7`/`rst7` を読む道具ならそのまま使うことができます。
 
-## 実測による検証
+## 実際の系での検証
 
 現在の酵素での評価では、3 つの系を使い、系ごとに独立な 3 つのレプリカで、レプリカごとに
-10 ns の拘束なしの production を行っています。完了した段、モデル、テスト、限界は
-[benchmark.md](benchmark.md) を参照してください。
-トリプシンの入力は 6 つのジスルフィド結合の注記を保持しており、自動の準備では受け付けられません。
-これは扱えない結合の例であり、正しく結合した MD 計算の根拠ではありません。科学的な結論に使う
-実際の系、力場の組み合わせ、手順を検証してください。
+10 ns の拘束なしの本計算を行っています。完了した段、モデル、テスト、限界は
+[benchmark.ja.md](benchmark.ja.md) を参照してください。
+トリプシンの入力には 6 つのジスルフィド結合の注記があり、`prepare` はその注記に従って S–S 結合を作ります
+（下の「既知の制限」を参照）。科学的な結論に使う実際の系、力場の組み合わせ、手順を検証してください。
 
 ### エンジンの選択
 
@@ -267,7 +266,7 @@ mdflow run -c system.yaml --to equilibrate # also repNN/c_eq/md8.rst7 (last eq s
 
 | 条件 | 実行されるコマンド |
 |---|---|
-| `md.engine: sander` | `sander.MPI` と `mpirun` が PATH にあれば `mpirun -np $MDFLOW_MPI_NP sander.MPI`、なければ `sander` |
+| `md.engine: sander` | `MDFLOW_MPI_NP` を設定し、`sander.MPI` と `mpirun` が PATH にあれば `mpirun -np $MDFLOW_MPI_NP sander.MPI`、なければ `sander` |
 | `MDFLOW_FORCE_CPU` を設定し、`MDFLOW_MPI_NP` を設定し、`pmemd.MPI` と `mpirun` が PATH にある | `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` |
 | `MDFLOW_FORCE_CPU` を設定し、それ以外 | `pmemd`（逐次。通常は望ましくありません） |
 | それ以外 | `pmemd.cuda_SPFP`、なければ `pmemd.cuda` |
@@ -297,25 +296,26 @@ CUDA のビルドは、カーネルをコンパイルしたアーキテクチャ
 
 実行を止めたり誤らせたりしうる点と、その対処です。
 
-- **gate は出力の間隔に従います。** 拘束の記録の検査では、平衡化のどの段も少なくとも `ntwx`
+- **gate の合否は出力の間隔に左右されます。** 拘束の記録の検査では、平衡化のどの段も少なくとも `ntwx`
   ステップ実行する必要があります（最初の記録はステップ `ntwx` で書かれます）。また、既定の段階では
   `ntwx` が約 7000 を超えると 50 フレームの検査に通りません（5000 なら 80 フレームを保存します）。
   短いテストでは `md.gate.enabled: false` を設定します。
-- **gate は再開のたびに判定し直されます。** 判定には `c_eq/md*.nc` と cpptraj を使うため、平衡化の
+- **gate の判定は再開のたびにやり直されます。** 判定には `c_eq/md*.nc` と cpptraj を使うため、平衡化の
   トラジェクトリを削除した実行はそこで停止します（その再開では gate を無効にしてください）。
-  最終温度は 1 点の値なので、数千原子の系では偶然に不合格となることがあります。溶質の CA RMSD の
-  上限（2 Å）は、平衡化の最後の構造と最小化した構造を比べます。
+  最終温度は 1 点の値なので、数千原子の系では偶然に不合格となることがあります。溶質の CA RMSD
+  （上限 2 Å）は、平衡化の最後の構造を最小化した構造と比べた値です。
 - **拘束の `comment` だけを変えても** `disang.rst` が変わるため、完了した段は再開を拒否します。
-- **残基間の `bond` は宣言できません**（ジスルフィド結合、結合した金属サイト）。tleap は
-  `CYX` 残基を自動では結合せず、エラーを出さずに終わります。`prepare` の後に S–S 結合の数を数えて
-  ください（`skills/md-flow/prepare_system.md`）。`prepare` は PDB の SSBOND/LINK と
-  mmCIF の disulf/covale の明示的な宣言を拒否します。そうした入力には、別に準備して結合を
+- **ジスルフィド結合は、入力で宣言されている場合にのみ作られます**（PDB の `SSBOND`、mmCIF の
+  `struct_conn` の `disulf`）。`prepare` はそれらの Cys を `CYX` に改名し、対ごとに tleap の `bond` を
+  書きます。最終的なトポロジーで S–S 結合の数が対の数と一致しないか、2.5 Å を超える S–S 結合がある場合は停止します。
+  ジスルフィド結合が宣言されていない 2 つの Cys は、遊離した Cys のままです。ほかの残基間の結合（PDB の
+  `LINK`、mmCIF の `covale`、残基間の `CONECT`）は拒否されます。そうした入力には、別に準備して結合を
   検証した AMBER のトポロジーを使ってください。金属の LINK は明示的に解決する必要があります。
-  mmCIF の金属配位の注記は共有結合ではありません。
-- **中断した `--force` の再実行**（段、または `prepare`）は、再開する前に `--force` で
+  mmCIF の金属配位の注記は共有結合として扱いません。
+- **`--force` での再実行が中断した場合**（段、または `prepare`）は、再開する前に `--force` で
   やり直す必要があります。mdflow は出力を変える前に `.recompute_incomplete.json` を書き、
   その段の以前の生成物とログを `.previous/run-*/` に保管します。
-  この印は、native の出力すべてと production の連結が検証に通るまで、`--from` より前の
+  この印は、native の出力すべてと production の連結（ある場合）が検証に通るまで、`--from` より前の
   前提の段を含めて再利用を止めます。再利用する各セグメントでは、`run_record.jsonl` の最新の
   項目が現在のトポロジーと前の段のリスタートファイルのハッシュに一致する必要があります。
   証拠が無いか変わっている場合は、段に応じた強制再実行のコマンドを示して停止します。
@@ -328,7 +328,7 @@ CUDA のビルドは、カーネルをコンパイルしたアーキテクチャ
 - **`site: local` での `mdflow submit`** は、呼び出しの中で手順全体を実行し、最後に出力を表示します。
   UGE の `-pe` は `extra_pbs_directives` で渡します。`hpc.ncpus` を下げても、プロファイルの
   `mpi_np_minimize: 16` はそのまま残ります。
-- **平衡化の各段は、位置をその段の開始構造に拘束します。** 最小化した構造ではありません。
+- **平衡化の各段は、最小化した構造ではなくその段の開始構造に位置を拘束します。**
 
 ## HPC への投入
 
@@ -368,27 +368,25 @@ claude mcp add mdflow -- mdflow-mcp
 ```
 
 これで Claude Code から `prepare`、`run`、`render_submit_script`、`status`、
-各段のツールを呼べます。ツールの一覧と入力スキーマは
+各段のツールを呼ぶことができます。ツールの一覧と入力スキーマは
 [`skills/md-flow/mcp_usage.md`](skills/md-flow/mcp_usage.md) を参照してください。
 
 ## skill
 
 `skills/` には `md-flow` と、それを補う `mdflow-parameters` の一式があります。
-同じ Markdown の資料が Claude Code、Codex、Antigravity で使えます。パラメータの参照が
-解決できるように、2 つの一式は一緒に置いてください。skill をインストールしても、
-AMBER、そのライセンスが必要なエンジン、この Python パッケージはインストールされません。
+同じ Markdown の資料を Claude Code、Codex、Antigravity で使うことができます。パラメータの参照が
+解決できるように、2 つの一式は一緒に置いてください。
 
 Claude Code では、一式をコピーするか、このリポジトリをローカルのプラグインとして読み込みます。
 
 ```bash
 cp -r skills/* ~/.claude/skills/
-claude --plugin-dir /absolute/path/to/mdflow
+claude --plugin-dir /absolute/path/to/md-flow
 ```
 
 Codex では、2 つの一式を `~/.agents/skills/` にコピーするか、リポジトリの
 `.codex-plugin/plugin.json` を対応するプラグインの取り込み機能で取り込みます。Antigravity は
 `.antigravity-plugin/plugin.json` を使い、`agy plugin validate --strict .` で検査できます。
-これらのマニフェストは、MCP サーバも非公開のスケジューラのプロファイルも有効にしません。
 
 `skills/md-flow/` に含まれるファイル：
 
@@ -405,6 +403,7 @@ Codex では、2 つの一式を `~/.agents/skills/` にコピーするか、リ
 | `pitfalls.md` | ビルド、拘束、監査、cpptraj の解析での症状 → 原因 → 対処 |
 | `mcp_usage.md` | MCP サーバのインストールとツールの一覧 |
 | `analysis.md` | RMSD/RMSF/PCA/NAC、元のフレームの採取、来歴、報告書 |
+| `methods_and_defaults.md` | モデルの一次文献、既定値とその根拠 |
 | `assets/report-template.md` | 方法、結果、解釈、限界を書くための編集可能なテンプレート |
 | `assets/report-template.html` | 生成される報告書と同じレイアウト、文字組み、表、ライト／ダークの配色を持つ単体の報告書テンプレート |
 
@@ -414,7 +413,7 @@ Codex では、2 つの一式を `~/.agents/skills/` にコピーするか、リ
 `analysis.yaml` を書いてください。フレームの区間と原子の選択は明示的に指定し、
 どの系にも使える NAC の閾値はありません。RMSF の前に重ね合わせを行い、レプリカの比較には
 共通の PCA の基底を 1 つ使います。基質の姿勢はタンパク質で重ね合わせた後に測り、NAC が
-自然に現れる回数は拘束なしの production でのみ数えます。
+自然に現れる回数は拘束なしの本計算でのみ数えます。
 
 ```bash
 mdflow analyze -a analysis.yaml -o analysis
@@ -425,18 +424,15 @@ mdflow report -a analysis -o report.html --snapshots snapshots
 
 解析と採取には cpptraj とパッケージの数値計算の依存関係を使います。
 報告書の作成にはオプションの `report` extra が必要です。既存の結果を守るため、出力先の path は
-まだ存在しない path にしてください。報告書は編集可能な Markdown とデータを共有し、失敗した入力や
+まだ存在しない path にしてください。報告書は編集可能な Markdown 版と同じデータを使い、失敗した入力や
 除外した入力を記録し、採取した各フレームの出所の情報を保持します。
 MM/PBSA は別に `mdflow mmpbsa` で実行します。解析では、方法、分割、エントロピーの情報を明示すれば、
-その既存の出力を取り込めます。
-
-実際の検証の根拠と限界は [benchmark.md](benchmark.md) を参照してください。
-10 ns の検証計算を完了しても、統計的に収束したことにはなりません。
+その既存の出力を取り込むことができます。
 
 ## 非標準のパラメータ
 
-`skills/mdflow-parameters/` は、tleap が知らないリガンド、補因子、修飾残基のための
-手順です。
+`skills/mdflow-parameters/` には、tleap が知らないリガンド、補因子、修飾残基のための
+手順があります。
 
 | ファイル | 内容 |
 | --- | --- |
@@ -449,10 +445,10 @@ MM/PBSA は別に `mdflow mmpbsa` で実行します。解析では、方法、�
 | `references/validation.md` | 配置したファイルの確認、候補の一式の比較、記録すべきもの |
 | `references/pitfalls.md` | 症状 → 原因 → 対処 |
 
-## 既定値（唯一の正本）
+## 既定値（1 か所で定義）
 
-MD と MM/PBSA の数値の既定値は `src/mdflow/defaults.py` にあります。上書きは
-`system.yaml` で行い、生成された `.in` ファイルを手で編集しないでください。解析の区間、ブロックの
+MD と MM/PBSA の数値の既定値は `src/mdflow/defaults.py` にあります。既定値は
+`system.yaml` で上書きし、生成された `.in` ファイルを手で編集しないでください。解析の区間、ブロックの
 大きさ、PCA の成分の数、スナップショットの方法・数・種は明示的に入力する必要があります。
 主な文献、正確な設定、検証の根拠の限界は
 [方法と既定値の根拠](skills/md-flow/methods_and_defaults.md)を参照してください。
@@ -461,7 +457,8 @@ MD と MM/PBSA の数値の既定値は `src/mdflow/defaults.py` にあります
 
 ## ライセンス
 
-MIT（`LICENSE` を参照）。AMBER 自体は AMBER consortium が別にライセンスしています。
+このパッケージは MIT License の下で配布されます（`LICENSE` を参照）。
+AMBER 自体には、AMBER consortium による別のライセンスが適用されます。
 このパッケージは、正当に利用できる AMBER の実行ファイルを呼び出して動かすだけです。
 
 ## 引用

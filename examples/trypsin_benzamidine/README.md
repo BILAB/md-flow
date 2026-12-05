@@ -16,6 +16,7 @@ annotations: without them the Cys stay free.
 | --- | --- | --- |
 | `complex.cif` | RCSB PDB 3PTB | raw deposit, all entities in auth chain A |
 | `prepare_input.py` | this repo | gemmi script: split protein + BEN into chain A / B, drop Ca²⁺ + waters |
+| `complex_2chain.cif` | `prepare_input.py` output | protein in chain A, BEN in chain B; the input of `system.yaml` |
 | `prepare_ligand.sh` | this repo | antechamber + parmchk2: BEN.pdb → BEN.prep + frcmod.BEN (GAFF2 + ABCG2, charge +1) |
 | `system.yaml` | this repo | mdflow config |
 
@@ -42,12 +43,11 @@ not a converged binding-energy calculation.
 
 ## What the configuration describes
 
-- **Custom ligand inputs**: tleap would load `BEN.prep` + `frcmod.BEN` after
-  the standard ff19SB / OPC / GAFF2 force fields, then solvates the 2-chain
-  complex in OPC water with 0.15 M NaCl
-- **GAFF2 + ABCG2 default; RESP and AM1-BCC alternatives**: see `skills/md-flow/forcefield_setup.md` §A–B
-- **MMPBSA partition**: `receptor_chains: [A]` + `ligand_chains: [B]`.
-  The configuration alone supplies no validated binding-energy result.
+- Custom ligand inputs: tleap loads `BEN.prep` + `frcmod.BEN` after the
+  standard ff19SB / OPC / GAFF2 force fields; `prepare` then solvates the
+  2-chain complex in OPC water with 0.15 M NaCl.
+- GAFF2 + ABCG2 default; RESP and AM1-BCC alternatives: see `skills/md-flow/forcefield_setup.md` §A–B
+- MMPBSA partition: `receptor_chains: [A]` + `ligand_chains: [B]`.
 
 ## Source
 

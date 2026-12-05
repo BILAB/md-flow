@@ -108,7 +108,7 @@ completion, so an interrupted run cannot silently reuse old later segments.
 holds two files that a monitor can read without parsing pmemd output. `run.log`
 has one JSON object appended per line: `ts`, `event`, `stage`, `segment`, and the fields of
 the event (`pipeline_start`, `stage_start`, `segment_start`, `segment_done`,
-`stage_done`, `stage_skipped`, `gate`, `failed`, `pipeline_done`). `status.json` is
+`stage_done`, `stage_skipped`, `gate`, `failed`, `interrupted`, `pipeline_done`). `status.json` is
 rewritten at every change: `state` (`running`, `failed`, or `done`), `stage`, `segment`,
 `updated`, `host`, `pid`, and, for a failure, `error` (its type and message). A replica
 that fails shows in its own directory's files only, so
@@ -214,8 +214,7 @@ distance being sampled: an 85–135° window converted at r = 3.6 Å (with a 1.2
 C=O) becomes 94–156° at r = 3.40 Å and 78–123° at r = 3.76 Å. It also leaves
 an escape route — holding the angle at 75° and letting r grow to 3.83 Å
 satisfies the 1–3 floor equally well — so tightening the surrogate drives the
-*distance* out instead of fixing the angle. This was observed in production use before the
-three-atom form was added.
+*distance* out instead of fixing the angle.
 
 ### equilibration options worth knowing
 
@@ -228,11 +227,11 @@ three-atom form was added.
 ## scope: AMBER force fields only
 
 This package targets the **AMBER force-field family** (`ff19SB` for protein,
-`GAFF2` / ABCG2 by default for ligand, `OPC` water) driven by `pmemd` and
-analyzed with `MMPBSA.py`. GROMACS and CHARMM are intentionally not
+`GAFF2` / ABCG2 by default for ligand, `OPC` water) driven by `pmemd`, `sander`
+or OpenMM and analyzed with `MMPBSA.py`. GROMACS and CHARMM are intentionally not
 wrapped as alternative MD engines — MM/PBSA is canonically AMBER-native and
-adding a second engine would double the template / restraint / topology
-surface for marginal gain.
+adding an engine that needs its own inputs would double the template /
+restraint / topology surface for marginal gain.
 
 RESP and AM1-BCC remain available when requested. Use GAFF2/RESP, or the
 documented GAFF/AM1-BCC combination with `forcefield.general: gaff`; keep
@@ -269,7 +268,7 @@ The current enzyme evaluation uses three systems, three independent replicas
 per system, and 10 ns unrestrained production per replica. See
 [benchmark.md](benchmark.md) for completed stages, models, tests and limits.
 The trypsin input carries six disulfide annotations, which `prepare` turns into
-S–S bonds (see the footgun list below). Validate the actual system, force-field
+S–S bonds (see known limits below). Validate the actual system, force-field
 combination and protocol used for scientific conclusions.
 
 ### engine selection
@@ -278,12 +277,12 @@ combination and protocol used for scientific conclusions.
 
 | condition | invocation |
 |---|---|
-| `md.engine: sander` | `mpirun -np $MDFLOW_MPI_NP sander.MPI` if it and `mpirun` are on PATH, else `sander` |
+| `md.engine: sander` | `mpirun -np $MDFLOW_MPI_NP sander.MPI` if `MDFLOW_MPI_NP` is set and `sander.MPI` and `mpirun` are on PATH, else `sander` |
 | `MDFLOW_FORCE_CPU` set, `MDFLOW_MPI_NP` set, `pmemd.MPI` and `mpirun` on PATH | `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` |
 | `MDFLOW_FORCE_CPU` set, otherwise | `pmemd` (serial — usually not what you want) |
 | otherwise | `pmemd.cuda_SPFP`, else `pmemd.cuda` |
 
-`md.engine: openmm` runs every stage, minimisation included, with
+`md.engine: openmm` runs every stage, minimization included, with
 `python -m mdflow.openmm_engine`, which takes pmemd's command line, reads the same
 `.in` / `disang.rst` files and writes pmemd-shaped `.out`, NetCDF trajectories and
 `rst7` restarts, so resume, provenance, the gate and analysis are unchanged.
@@ -389,20 +388,18 @@ for the full tool list and input schemas.
 
 `skills/` holds `md-flow` and the supporting `mdflow-parameters` bundle. The
 same Markdown resources work with Claude Code, Codex, and Antigravity. Keep both
-bundles together so that parameter references resolve. Installing skills does
-not install AMBER, its licensed engine, or this Python package.
+bundles together so that parameter references resolve.
 
 For Claude Code, copy the bundles or load this repository as a local plugin:
 
 ```bash
 cp -r skills/* ~/.claude/skills/
-claude --plugin-dir /absolute/path/to/mdflow
+claude --plugin-dir /absolute/path/to/md-flow
 ```
 
 For Codex, copy both bundles into `~/.agents/skills/` or import the repository's
 `.codex-plugin/plugin.json` through a supported plugin import. Antigravity uses
 `.antigravity-plugin/plugin.json`; `agy plugin validate --strict .` checks it.
-No MCP server or private scheduler profile is enabled by these manifests.
 
 `skills/md-flow/` ships:
 
@@ -419,6 +416,7 @@ No MCP server or private scheduler profile is enabled by these manifests.
 | `pitfalls.md` | symptom → cause → fix for builds, restraints, audits, cpptraj analysis |
 | `mcp_usage.md` | MCP server install + tool list |
 | `analysis.md` | RMSD/RMSF/PCA/NAC, native-frame sampling, provenance, and reports |
+| `methods_and_defaults.md` | primary references for the models, default values and their rationale |
 | `assets/report-template.md` | editable writing template for methods, results, interpretation, and limits |
 | `assets/report-template.html` | standalone report template with the same layout, typography, tables, and light/dark colors as the generated report |
 
@@ -443,9 +441,6 @@ exist, to protect existing results. The report shares data with editable Markdow
 or excluded inputs, and preserves source information for each sampled frame.
 MM/PBSA is executed separately by `mdflow mmpbsa`; analysis can incorporate its
 existing outputs with explicit method, partition, and entropy information.
-
-See [benchmark.md](benchmark.md) for actual validation evidence and limitations.
-Completing a 10 ns validation run does not establish statistical convergence.
 
 ## non-standard parameters
 

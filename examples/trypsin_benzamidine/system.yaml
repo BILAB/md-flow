@@ -3,7 +3,7 @@
 # Prerequisites (run once):
 #   1. python prepare_input.py        # splits 3PTB → 2-chain complex_2chain.cif
 #   2. source <ambertools>/amber.sh   # make antechamber / parmchk2 available
-#      bash prepare_ligand.sh         # produces BEN.prep + frcmod.BEN (GAFF2+BCC)
+#      bash prepare_ligand.sh         # produces BEN.prep + frcmod.BEN (GAFF2+ABCG2)
 # Then:
 #   mdflow run -c system.yaml
 #

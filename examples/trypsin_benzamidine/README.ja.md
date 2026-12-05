@@ -1,14 +1,14 @@
-# β-トリプシン + ベンズアミジン（PDB 3PTB）：対応しない結合を含む入力の例
+# β-トリプシン + ベンズアミジン（PDB 3PTB）：ジスルフィド結合を含むタンパク質–リガンドの例
 
 [English](README.md) | 日本語
 
 低分子の MMPBSA の標準的なベンチマークです。ウシ β-トリプシン（223 残基）に
 ベンズアミジン（BEN、+1 のアミジニウム型の阻害剤）が結合しています。
 
-このタンパク質には 6 本のジスルフィド結合があります。準備の段は元の結合の
-注記を保持し、mdflow が残基間の共有結合を構築しないため、この入力を拒否します。
-これは拒否の例であり、検証済みの自動 MD の例ではありません。動かすために
-結合の注記を削除してはいけません。
+このタンパク質には 6 本のジスルフィド結合があります。`prepare` は 6 つの `disulf`
+の注記を読み、それらの Cys を `CYX` に改名して、tleap で各組を結合します。最終的な
+トポロジーに 2.5 Å 以下の S–S 結合が 6 本そろっていなければ停止します。注記は
+残してください。注記がなければ Cys は遊離のままです。
 
 ## ファイル
 
@@ -16,6 +16,7 @@
 | --- | --- | --- |
 | `complex.cif` | RCSB PDB 3PTB | 登録されたままのデータ。すべての entity が auth chain A にある |
 | `prepare_input.py` | 本 repo | gemmi のスクリプト：タンパク質と BEN を chain A / B に分け、Ca²⁺ と水を除く |
+| `complex_2chain.cif` | `prepare_input.py` の出力 | タンパク質が chain A、BEN が chain B。`system.yaml` の入力 |
 | `prepare_ligand.sh` | 本 repo | antechamber + parmchk2：BEN.pdb → BEN.prep + frcmod.BEN（GAFF2 + ABCG2、電荷 +1） |
 | `system.yaml` | 本 repo | mdflow の設定 |
 
@@ -32,23 +33,21 @@ python prepare_input.py
 source /path/to/ambertools/amber.sh
 bash prepare_ligand.sh
 
-# 3. confirm that unsupported disulfides stop preparation
-mdflow run -c system.yaml --to prepare  # expected nonzero exit with a bond diagnostic
+# 3. prepare, then check the six S-S bonds in prepare_summary.json ("disulfides": 6)
+mdflow run -c system.yaml --to prepare
+mdflow run -c system.yaml
 ```
 
-同梱の 3 ns/60 フレームの設定は、構成の例です。正しく結合したトリプシンの
-トポロジーを保証するものではなく、拒否を越えて先へ進むことを認めるものでも
-ありません。別途準備し結合を検証した AMBER の系は、MD や MM/PBSA の前に
-それ自体の検証が必要です。
+同梱の 3 ns/60 フレームの設定は、パイプライン全体を短く確認するためのもので、
+収束した結合エネルギーを求めるためのものではありません。
 
 ## 設定の内容
 
-- **独自のリガンド入力**：tleap は標準の ff19SB / OPC / GAFF2 力場の後に
-  `BEN.prep` + `frcmod.BEN` を読み込み、2 鎖の複合体を
-  0.15 M NaCl を含む OPC 水で溶媒和します
-- **既定は GAFF2 + ABCG2、代替は RESP と AM1-BCC**：`skills/md-flow/forcefield_setup.md` §A–B を参照
-- **MMPBSA の受容体とリガンドの分割**：`receptor_chains: [A]` + `ligand_chains: [B]`。
-  設定だけでは検証済みの結合エネルギーの結果は得られません。
+- 独自のリガンド入力：tleap は標準の ff19SB / OPC / GAFF2 力場の後に
+  `BEN.prep` + `frcmod.BEN` を読み込みます。続いて `prepare` が、2 鎖の複合体を
+  0.15 M NaCl を含む OPC 水で溶媒和します。
+- 既定は GAFF2 + ABCG2、代替は RESP と AM1-BCC：`skills/md-flow/forcefield_setup.md` §A–B を参照
+- MMPBSA の受容体とリガンドの分割：`receptor_chains: [A]` + `ligand_chains: [B]`。
 
 ## 出典
 
