@@ -38,8 +38,9 @@ when the CUDA platform is created (for example `CUDA_ERROR_UNSUPPORTED_PTX_VERSI
 pin `cuda-version` to what `nvidia-smi` reports, or use `platform: OpenCL`.
 
 `mdflow.openmm_engine` takes pmemd's command line (`-O -i -o -p -c -ref -r -x -inf`),
-reads the `.in` and maps it as follows. A key or `&wt` type outside this table is an
-error, not silently ignored.
+reads the `.in` and maps it as follows. A `&cntrl` key the engine does not know, or a
+`&wt` type other than `TEMP0`, `DUMPFREQ` and `END`, is an error. Keys that only tune
+pmemd or sander internals (such as `nscm` and `taup`) are accepted and ignored.
 
 | AMBER input | OpenMM |
 | --- | --- |
@@ -90,10 +91,10 @@ integrator and the barostat as in plain OpenMM.
 Requirements stated by NVIDIA for 0.3.x (check the current documentation):
 
 - Linux x86-64, Python 3.12, OpenMM 8.4 with its CUDA platform; `pip install nv-openmm-plugin`.
-- GPU SM 75–120. **Driver R615 or newer for GeForce cards** (e.g. RTX 3090);
-  data-centre and professional cards may use older drivers through CUDA forward
-  compatibility. On yayoi both an RTX A4000 and a GeForce RTX 3090 worked with
-  driver 595.84 and plugin 0.3.5; check your own card before relying on it.
+- GPU SM 7.5–12.0. **Driver R615 or newer for GeForce cards**; data-centre and
+  professional cards may use older drivers through CUDA forward compatibility.
+  In our tests GeForce cards also ran with drivers 595.84 and 610.57.04
+  (`docs/validation.md`); check your own card before relying on it.
 - PME (or LJPME) with `ewald_error_tolerance` 5e-4 (mdflow refuses other values),
   `precision` single or mixed, and every box edge at least three cutoffs long,
   also after NPT contraction.
@@ -104,12 +105,29 @@ Minimisation (`imin=1`) always uses OpenMM's own nonbonded force: on strongly
 clashing starting structures cuPotential's energy and forces disagree and L-BFGS
 stops early. cuPotential is used for every MD segment.
 
-Checked so far (`docs/validation.md`, 2026-11-28): RTX A4000 and GeForce RTX
-3090, driver 595.84, nv-openmm-plugin 0.3.5, on 1UBQ in OPC water: forces within
-1.2e-3 (relative RMS) of OpenMM's PME, the full stage chain with averages matching
-plain OpenMM, 1.46× (A4000) and 1.52× (3090) plain OpenMM's speed in a bare MD
-loop. Not yet established: ligand complexes, long runs. Compare against plain OpenMM on your own
-system and hardware before relying on it.
+Checked so far (`docs/validation.md`, entries from 2026-11-28 to 2026-12-03), with
+nv-openmm-plugin 0.3.5 on GPUs of SM 8.6, 8.9 and 12.0 and drivers 595.84 and
+610.57.04:
+
+- Forces are within 1.2e-3 (relative RMS) of OpenMM's PME at one frame of 1UBQ
+  in OPC water.
+- Speed is 1.5–2.4× plain OpenMM in a bare MD loop and 1.2–1.4× in 10 ns
+  production runs that write a frame and the energies every 10 ps.
+- Over 10 ns runs of 1UBQ (six replicas per condition), temperature, Cα RMSD and
+  a salt-bridge distance agree with plain OpenMM. The potential energy
+  is lower by 12 kcal/mol (0.02 %) and the density higher by 0.0003 g/cm³; the
+  cause is not known.
+- Binding energies of ligand complexes agree with plain OpenMM within their
+  uncertainty for T4 lysozyme L99A + benzene (GB, one 1 ns run each) and trypsin +
+  benzamidinium (PB, three 10 ns replicas each; the replica spread hides
+  differences below about 6 kcal/mol).
+- One cuPotential segment of the trypsin runs died with a segmentation fault
+  while starting. Running the same command again resumed from
+  the last restart and finished.
+
+Not established: why the potential energy shifts and whether that changes other
+properties, drivers R615 or newer, and long runs on SM 12.0 GPUs. Compare against
+plain OpenMM on your own system and hardware before relying on it.
 
 ## Choosing and checking an engine
 
