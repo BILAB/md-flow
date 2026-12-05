@@ -64,7 +64,7 @@ version = { attr = "mdflow.__version__" }
 mdflow = ["templates/*.j2", "templates/*.mdp", "templates/*.md", "templates/*.html", "templates/*.css", "sites/*.yaml"]
 
 [tool.setuptools.data-files]
-"share/mdflow" = ["README.md", "benchmark.md"]
+"share/mdflow" = ["README.md", "README.ja.md", "benchmark.md", "benchmark.ja.md"]
 "share/mdflow/examples/1ubq_protein" = ["examples/1ubq_protein/*"]
 "share/mdflow/examples/trypsin_benzamidine" = ["examples/trypsin_benzamidine/*"]
 "share/mdflow/.claude-plugin" = [".claude-plugin/plugin.json"]

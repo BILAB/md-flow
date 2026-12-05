@@ -1,5 +1,7 @@
 # Validation scope
 
+English | [日本語](benchmark.ja.md)
+
 The release candidate completed the short three-system validation below. The production defaults remain three
 independent replicas with 50 ns restrained sampling, staged restraint release
 and 200 ns unrestrained production. No production-size success is claimed here.

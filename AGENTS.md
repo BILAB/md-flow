@@ -23,7 +23,7 @@ following [t-0hmura/reaction-draw](https://github.com/t-0hmura/reaction-draw).
 
 Scope:
 
-- Covered: `README.md`, `examples/*/README.md` and `docs/*.md`.
+- Covered: `README.md`, `benchmark.md`, `examples/*/README.md` and `docs/*.md`.
 - Not covered: `CHANGELOG.md`, the agent skills under `skills/`,
   the templates under `src/mdflow/templates/` and the files under `tests/`.
   These stay in English only.

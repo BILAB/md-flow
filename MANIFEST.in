@@ -1,4 +1,5 @@
 include README.md
+include README.ja.md
 include CHANGELOG.md
 include LICENSE
 include conda-env.yml
@@ -8,6 +9,7 @@ include .claude-plugin/plugin.json
 include .codex-plugin/plugin.json
 include .antigravity-plugin/plugin.json
 include benchmark.md
+include benchmark.ja.md
 
 graft skills
 graft examples
