@@ -10,10 +10,10 @@ facts.
 ## 2026-12-03 — cuPotential on a Blackwell GPU (RTX 5080)
 
 **Scope.** Whether the OpenMM engine and cuPotential run on a Blackwell GPU, which
-the 2026-11-30 entry could not test (the job on yayoi41 never started).
+the 2026-11-30 entry could not test (the job never started).
 
-**Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. PBS job
-35813 on yayoi38, NVIDIA GeForce RTX 5080 (SM 12.0), driver 595.84.
+**Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. NVIDIA
+GeForce RTX 5080 (SM 12.0), driver 595.84.
 
 The checks of the 2026-11-28 RTX 3090 section:
 
@@ -23,7 +23,7 @@ The checks of the 2026-11-28 RTX 3090 section:
   vs −527 kJ/mol predicted).
 - Bare 10 ps NVT: 648 ns/day (OpenMM nonbonded) vs 1,258 ns/day (cuPotential), 1.94×.
 - Full 1UBQ chain with cuPotential: exit 0 in 99 s; gate temperature 304.01 K,
-  drift, charge and restraints PASS (frames FAIL as expected for the short NVT stage).
+  drift, charge and restraints PASS (frames FAIL as expected for the short NPT stages).
 
 ### Not checked in this entry
 
@@ -45,8 +45,7 @@ in S–S pairs and in the numbers of atoms, bonds, angles and dihedrals to what
 `prepare` builds with disulfide support (#3).
 
 **Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. NVIDIA
-GeForce RTX 3090, driver 610.57.04: job 35503 (OpenMM nonbonded, yayoi28); jobs
-35504 and 35514 (cuPotential, yayoi29).
+GeForce RTX 3090, driver 610.57.04, one node per condition.
 
 **Protocol.** The MD settings of the 1UBQ long-run entry (3 replicas × 10 ns, frames
 every 10 ps, first 1 ns discarded, same criterion). MM/PBSA with `method: pb`
@@ -67,9 +66,9 @@ Asp189 (3.89 Å in the crystal). The replica spread of EPtot and ΔG is large, s
 system cannot resolve a difference of the size seen for 1UBQ (−12 kcal/mol in EPtot).
 Speed: OpenMM 430–432 ns/day, cuPotential 517–522 ns/day.
 
-One cuPotential segment (replica 1, the eighth 1 ns segment, job 35504) died with
-a segmentation fault while starting. Restarted from the same restart file (job
-35514), it ran to the end; the crash did not recur.
+One cuPotential segment (replica 1, the eighth 1 ns segment) died with a
+segmentation fault while starting. Restarted from the same restart file, it ran
+to the end; the crash did not recur.
 
 ### Not checked in this entry
 
@@ -83,10 +82,10 @@ a segmentation fault while starting. Restarted from the same restart file (job
 cuPotential is real, and where it comes from.
 
 **Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. NVIDIA
-GeForce RTX 3090: jobs 34762, 34793, 34794 and 34796 on yayoi01 (driver 595.84),
-job 34758 on yayoi28 (driver 610.57.04).
+GeForce RTX 3090, driver 595.84; part of section 2 ran on another RTX 3090 with
+driver 610.57.04.
 
-### 1. Six replicas per condition (jobs 34794, 34796)
+### 1. Six replicas per condition
 
 Replicas 4–6 were run exactly as replicas 1–3 of the long-run entry (their own
 seeds) and pooled with them; same criterion, with n = 6.
@@ -104,7 +103,7 @@ difference is real: about −12 kcal/mol (0.02 % of EPtot), with a density highe
 0.0003 g/cm³ (within the 0.002 g/cm³ bound). Temperature, Cα RMSD and the K11–E34
 distance agree.
 
-### 2. Where the difference is (jobs 34758, 34793)
+### 2. Where the difference is
 
 - All 5,400 production frames of the first three replicas evaluated with both
   forces: the same-frame difference (cup − omm) averages 0.02 on OpenMM frames and
@@ -122,7 +121,7 @@ distance agree.
 - Splitting the trajectory difference into protein–protein, protein–solvent and
   solvent–solvent energies leaves errors of 14–31 kcal/mol, too large to locate it.
 
-### 3. A force error of the same size in OpenMM (job 34762)
+### 3. A force error of the same size in OpenMM
 
 OpenMM's own nonbonded force with the PME tolerance loosened to 1 × 10⁻³ (force
 RMS error 0.034 kcal/mol/Å, close to cuPotential's), 3 × 10 ns: EPtot is **higher**
@@ -141,11 +140,11 @@ direction depends on the kind of error.
 **Scope.** cuPotential with a small-molecule ligand, `mdflow mmpbsa` on OpenMM
 trajectories, and cuPotential on a driver other than 595.84.
 
-**Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. PBS jobs
-34708 (OpenMM nonbonded, yayoi01) and 34709 (cuPotential, yayoi09), both RTX 3090,
-driver 595.84; job 34707 on yayoi42, NVIDIA GeForce RTX 4080 (SM 8.9), driver
-610.57.04. A job on an RTX 5080 node (yayoi41) never started (held by PBS after 21
-failed start attempts) and was deleted, so Blackwell GPUs remain untested.
+**Environment.** Code at 3f2c186 and the conda env of the 2026-11-28 entry. Section 1:
+NVIDIA GeForce RTX 3090, driver 595.84, one node per condition. Section 2: NVIDIA
+GeForce RTX 4080 (SM 8.9), driver 610.57.04. A job on an RTX 5080 node never started
+(held by the scheduler after 21 failed start attempts) and was deleted, so Blackwell
+GPUs remain untested.
 
 ### 1. T4 lysozyme L99A + benzene (PDB 181L)
 
@@ -157,7 +156,7 @@ runs without the distance restraint, then production 1 ns (2 segments, frames ev
 10 ps) and GB MM/PBSA (`igb` 8, 0.15 M salt, 50 frames at interval 2, per-residue
 decomposition).
 
-| | OpenMM nonbonded (job 34708) | cuPotential (job 34709) |
+| | OpenMM nonbonded | cuPotential |
 | --- | --- | --- |
 | `mdflow run` (prepare → mmpbsa) | exit 0, 807 s | exit 0, 775 s |
 | production md1 / md2 ⟨T⟩ (K) | 300.94 / 300.44 | 300.74 / 300.20 |
@@ -171,7 +170,7 @@ Every stage finished with the ligand, and the binding energies differ by 0.15
 kcal/mol, within twice the combined standard error of the mean (0.54). One
 replica each; the standard errors treat the 50 frames as independent.
 
-### 2. RTX 4080, driver 610.57.04 (job 34707)
+### 2. RTX 4080, driver 610.57.04
 
 The checks of the 2026-11-28 RTX 3090 section:
 
@@ -181,7 +180,7 @@ The checks of the 2026-11-28 RTX 3090 section:
   vs −527 kJ/mol predicted).
 - Bare 10 ps NVT: 552 ns/day (OpenMM nonbonded) vs 1,343 ns/day (cuPotential), 2.43×.
 - Full 1UBQ chain with cuPotential: exit 0 in 128 s; gate temperature 301.91 K,
-  drift, charge and restraints PASS (frames FAIL as expected for the short NVT stage).
+  drift, charge and restraints PASS (frames FAIL as expected for the short NPT stages).
 
 ### Not checked in this entry
 
@@ -192,13 +191,13 @@ The checks of the 2026-11-28 RTX 3090 section:
 ## 2026-11-30 — Long runs: OpenMM nonbonded vs cuPotential (1UBQ, 3 × 10 ns each)
 
 **Scope.** Whether 10 ns production runs with `md.openmm.nonbonded: cupotential`
-give the same averages as OpenMM's own nonbonded force. pmemd is not available on
-the cluster, so the reference is the same engine and settings with only the
-nonbonded force changed.
+give the same averages as OpenMM's own nonbonded force. pmemd was not run for this
+entry, so the reference is the same engine and settings with only the nonbonded
+force changed.
 
-**Environment.** PBS jobs 34427 (OpenMM nonbonded) and 34428 (cuPotential) on
-yayoi08, NVIDIA GeForce RTX 3090, driver 595.84; job 34702 (single points) on
-yayoi01, RTX 3090. Code at 3f2c186, the conda env of the 2026-11-28 entry
+**Environment.** NVIDIA GeForce RTX 3090, driver 595.84, both conditions on the same
+node; the single points of section 2 on another RTX 3090. Code at 3f2c186, the
+conda env of the 2026-11-28 entry
 (OpenMM 8.4.0, nv-openmm-plugin 0.3.5, CUDA mixed precision).
 
 **System.** The 1UBQ system of the earlier entries (22,479 atoms, OPC water, the
@@ -227,7 +226,7 @@ less than 0.5 K and 0.002 g/cm³. Cα RMSD is to the first production frame.
 Production speed as printed: 504–506 ns/day (OpenMM nonbonded) and 711–717
 ns/day (cuPotential), 1.41×. Wall time 1 h 33 min and 1 h 8 min for 30 ns.
 
-### 2. Single points on the same frames (job 34702)
+### 2. Single points on the same frames
 
 Every 100th production frame of every replica of both conditions (60 frames) was
 evaluated with OpenMM's nonbonded force (mixed and double), with OpenMM's force
@@ -250,26 +249,27 @@ variation that three replicas cannot resolve, was not determined.
 
 ### Not checked in this entry
 
-- Ensemble averages against pmemd (not available on the cluster).
+- Ensemble averages against pmemd.
 - More replicas, longer runs, or a tighter PME tolerance (cuPotential 0.3.x
   accepts only 5e-4) to settle the EPtot difference.
 - Larger conformational changes of ubiquitin; 10 ns covers local fluctuations
   and thermodynamic averages only.
 
-## 2026-11-28 — OpenMM engine on CUDA and cuPotential (yayoi, RTX A4000 and RTX 3090)
+## 2026-11-28 — OpenMM engine on CUDA and cuPotential (RTX A4000 and RTX 3090)
 
 **Scope.** `md.engine: openmm` on the CUDA platform and with
 `md.openmm.nonbonded: cupotential`: OpenMM's platform self-test, the unit and
 parity tests, an energy/force comparison at one equilibrated frame, and the 1UBQ
 stage chain with each nonbonded force.
 
-**Environment.** PBS jobs 34165, 34166, 34167 (queue `default`, 1 GPU, 4 CPUs) on
-yayoi07: NVIDIA RTX A4000 (SM 8.6), driver 595.84 (CUDA 13.2); job 34169 on
-yayoi08: NVIDIA GeForce RTX 3090 (SM 8.6), driver 595.84 (section 5). conda env cloned
+**Environment.** Batch jobs with 1 GPU and 4 CPUs. Sections 1–4: NVIDIA RTX A4000
+(SM 8.6), driver 595.84 (CUDA 13.2). Section 5: NVIDIA GeForce RTX 3090 (SM 8.6),
+driver 595.84. conda env cloned
 from the mdflow env plus conda-forge OpenMM 8.4.0 with `cuda-version` 12.6,
 AmberTools 26.0, Python 3.12.16; `pip install nv-openmm-plugin` gave 0.3.5 (it
-pulls CUDA 13.4 runtime wheels). Branch `feature/openmm-engine` at c161cd8
-(jobs 34165, 34166) and 3f2c186 (job 34167).
+pulls CUDA 13.4 runtime wheels). Branch `feature/openmm-engine` at c161cd8 (the
+plain OpenMM chain, the bare NVT loop and the failed minimisation of section 4)
+and 3f2c186 (the cuPotential chain).
 
 ### 1. Platform and tests
 
@@ -298,7 +298,7 @@ Same system and restraint as the CPU entry, longer stages: minimisation 500 + 50
 NVT 20 ps + NPT 2 × 20 ps, rest_pr 20 ps (2 segments), pre_pr 2 × 10 ps,
 production 100 ps in 2 segments, `ntwx` 1000.
 
-| | plain OpenMM (job 34165) | cuPotential (job 34167) |
+| | plain OpenMM | cuPotential |
 | --- | --- | --- |
 | `mdflow run` wall time | 118 s (exit 0) | 104 s (exit 0) |
 | min2 final energy / GMAX | −8.64e4 / 14.5 | −8.85e4 / 6.8 (OpenMM nonbonded, see below) |
@@ -307,17 +307,17 @@ production 100 ps in 2 segments, `ntwx` 1000.
 | production speed (ns/day, as printed) | 367–371 | 411–453 |
 
 Both: every stage finished, a second `mdflow run` reused all stages, the gate
-passed temperature, drift, charge and restraints (frames FAIL as expected for a
-20 ps NVT stage), and `mdflow analyze` completed on the 50-frame production
+passed temperature, drift, charge and restraints (frames FAIL as expected for two
+20 ps NPT stages), and `mdflow analyze` completed on the 50-frame production
 trajectory.
 
-In a bare 10 ps NVT loop without mdflow's reporting (job 34166) cuPotential ran at
+In a bare 10 ps NVT loop without mdflow's reporting, cuPotential ran at
 621 ns/day against 426 ns/day for OpenMM's nonbonded force (1.46×); the chain's
 figures include trajectory writing and energy reports.
 
 ### 4. Problem found and fixed: cuPotential minimisation
 
-With cuPotential also used for minimisation (job 34165), `min1` stopped after 2
+With cuPotential also used for minimisation (code at c161cd8), `min1` stopped after 2
 L-BFGS iterations with GMAX 4,514 kcal/mol/Å, and the following NVT segment
 died with `CUDA_ERROR_LAUNCH_FAILED`. On the unminimised starting structure
 (E ≈ 3.8e6 kJ/mol) cuPotential's energy change along the force direction was
@@ -326,10 +326,10 @@ died with `CUDA_ERROR_LAUNCH_FAILED`. On the unminimised starting structure
 stable. Since 3f2c186 the engine minimises (`imin=1`) with OpenMM's nonbonded
 force and uses cuPotential for MD only; the `.out` header says so.
 
-### 5. RTX 3090 (GeForce), job 34169
+### 5. RTX 3090 (GeForce)
 
-The same checks on yayoi08 (NVIDIA GeForce RTX 3090, SM 8.6, driver 595.84),
-code at 3f2c186, although NVIDIA lists driver R615+ for GeForce cards:
+The same checks on an NVIDIA GeForce RTX 3090 (SM 8.6, driver 595.84), code at
+3f2c186, although NVIDIA lists driver R615+ for GeForce cards:
 
 - Energy/force check: identical figures to the A4000 (cuPotential ΔE −0.103
   kcal/mol, force relative RMS 1.2e-3; CUDA mixed 2.2e-5).
