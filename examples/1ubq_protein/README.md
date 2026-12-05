@@ -1,5 +1,7 @@
 # 1UBQ install-verification example
 
+English | [日本語](README.ja.md)
+
 Ubiquitin (PDB 1UBQ, 76 residues, single chain) — used to confirm the
 `a_top → minimize → equilibrate → production` path runs end-to-end on your
 environment.

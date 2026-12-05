@@ -39,8 +39,7 @@ def test_configured_trypsin_preserves_disulfides_and_sequence(tmp_path):
                       if r.entity_type == gemmi.EntityType.Polymer for a in r]
     assert [(r.name, str(r.seqid), a.name, tuple(a.pos)) for r in generated[0][0] for a in r] == original_atoms
     for path in (module.DEST, example / "complex_2chain.cif"):
-        with pytest.raises(ValueError, match="6 explicit"):
-            _check_input_connections(path)
+        assert len(_check_input_connections(path)) == 6
 
 
 def test_author_gaps_with_continuous_source_sequence_do_not_add_ter(tmp_path):

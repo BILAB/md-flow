@@ -21,7 +21,9 @@ loadAmberPrep {{ prep }}
 loadAmberParams {{ fr }}
 {% endfor %}
 mol = loadPDB {{ pdb_in }}
-
+{% for i, j in ss_bonds -%}
+bond mol.{{ i }}.SG mol.{{ j }}.SG
+{% endfor %}
 center mol
 solvateBox mol {{ water_box }} {{ buffer_A }}
 charge mol

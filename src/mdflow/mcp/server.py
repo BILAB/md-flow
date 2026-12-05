@@ -153,6 +153,7 @@ def build_server() -> Server:
                     engine=cfg["md"].get("engine", "pmemd"),
                     stages=args.get("from_stage", "all"),
                     to_stage=args.get("to_stage", "mmpbsa"),
+                    nonbonded=cfg["md"]["openmm"]["nonbonded"],
                 )
                 return [TextContent(type="text", text=txt)]
             return _err(f"unknown tool '{name}'")

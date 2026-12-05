@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mdflow"
-description = "AMBER enzyme–substrate MD, trajectory analysis, snapshot sampling and reports."
+description = "AMBER-force-field enzyme–substrate MD (pmemd, sander or OpenMM), trajectory analysis, snapshot sampling and reports."
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Takuto Ohmura" }]
 license = "MIT"
 license-files = ["LICENSE"]
-keywords = ["molecular-dynamics", "MMPBSA", "AMBER", "pmemd", "protein-ligand", "free-energy", "MCP", "structural-biology"]
+keywords = ["molecular-dynamics", "MMPBSA", "AMBER", "pmemd", "OpenMM", "cuPotential", "protein-ligand", "free-energy", "MCP", "structural-biology"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
@@ -37,6 +37,8 @@ dependencies = [
 [project.optional-dependencies]
 report = ["matplotlib>=3.6"]
 mcp = ["mcp>=1.0"]
+openmm = ["openmm>=8.1"]
+cupotential = ["nv-openmm-plugin"]   # Linux x86-64, Python 3.12, OpenMM 8.4 CUDA; see skills/md-flow/engines.md
 test = ["pytest>=7", "scipy"]
 dev = ["pytest>=7", "scipy", "pytest-cov", "ruff", "build", "twine"]
 

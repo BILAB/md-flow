@@ -1,12 +1,14 @@
-# β-trypsin + benzamidine (PDB 3PTB) — unsupported-bond input example
+# β-trypsin + benzamidine (PDB 3PTB) — disulfide-bonded protein–ligand example
+
+English | [日本語](README.ja.md)
 
 A standard small-molecule MMPBSA benchmark: bovine β-trypsin (223 residues)
 bound to benzamidine (BEN, a +1 amidinium inhibitor).
 
-The protein has six disulfide bonds. Preparation preserves their source
-annotations and rejects this input because mdflow does not construct
-inter-residue covalent bonds. This is a rejection example, not a validated
-automatic-MD example. Never remove the bond annotations to make it run.
+The protein has six disulfide bonds. `prepare` reads the six `disulf`
+annotations, renames those Cys to `CYX`, bonds each pair in tleap and stops
+unless the final topology has six S–S bonds of at most 2.5 Å. Keep the
+annotations: without them the Cys stay free.
 
 ## Files
 
@@ -30,14 +32,13 @@ python prepare_input.py
 source /path/to/ambertools/amber.sh
 bash prepare_ligand.sh
 
-# 3. confirm that unsupported disulfides stop preparation
-mdflow run -c system.yaml --to prepare  # expected nonzero exit with a bond diagnostic
+# 3. prepare, then check the six S-S bonds in prepare_summary.json ("disulfides": 6)
+mdflow run -c system.yaml --to prepare
+mdflow run -c system.yaml
 ```
 
-The bundled 3 ns/60-frame settings are configuration examples. They do not
-establish a correctly bonded trypsin topology or authorize proceeding past
-the rejection. A separately prepared, bond-validated AMBER system needs its
-own validation before MD or MM/PBSA.
+The bundled 3 ns/60-frame settings are a short check of the whole pipeline,
+not a converged binding-energy calculation.
 
 ## What the configuration describes
 

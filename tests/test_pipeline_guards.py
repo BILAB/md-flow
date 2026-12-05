@@ -480,6 +480,30 @@ def test_final_topology_check(tmp_path: Path, monkeypatch) -> None:
         topology._check_final_topology(parm, parm, cfg)
 
 
+def test_final_topology_checks_declared_disulfides(tmp_path: Path, monkeypatch) -> None:
+    import sys, types
+    from mdflow import config, topology
+    cfg = config._default_config()
+    parm = tmp_path / "final.parm7"
+    parm.write_text("x")
+    fake = types.ModuleType("parmed")
+    monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
+    monkeypatch.setitem(sys.modules, "parmed", fake)
+
+    def top(sg_distance, bonded):
+        t = _fake_top([0.5, -0.5], ["CYX", "CYX", "Na+", "Cl-"])
+        s1, s2 = types.SimpleNamespace(name="SG", idx=0), types.SimpleNamespace(name="SG", idx=1)
+        t.bonds = [types.SimpleNamespace(atom1=s1, atom2=s2)] if bonded else []
+        t.coordinates = [[0.0, 0.0, 0.0], [sg_distance, 0.0, 0.0]]
+        return t
+    fake.load_file = lambda *a: top(2.05, True)
+    assert topology._check_final_topology(parm, parm, cfg, n_disulfides=1)["disulfides"] == 1
+    for t in (top(2.05, False), top(4.0, True)):          # bond missing / joins distant sulfurs
+        fake.load_file = lambda *a, t=t: t
+        with pytest.raises(RuntimeError, match="S-S bond"):
+            topology._check_final_topology(parm, parm, cfg, n_disulfides=1)
+
+
 def test_failed_prepare_leaves_no_complex_parm7(tmp_path: Path, monkeypatch) -> None:
     """The first tleap used to write complex.parm7 (solvated, no ions); a later
     failure left it behind and the next run skipped prepare on its presence."""

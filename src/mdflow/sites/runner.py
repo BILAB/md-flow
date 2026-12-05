@@ -94,7 +94,8 @@ def _stage_range(stages: str, to_stage: str) -> list[str]:
     return STAGES[start:end + 1]
 
 
-def _preflight(site: Dict, stages: str, engine: str, to_stage: str = "mmpbsa") -> str:
+def _preflight(site: Dict, stages: str, engine: str, to_stage: str = "mmpbsa",
+               nonbonded: str = "openmm") -> str:
     """Check the tools used by the requested inclusive stage range."""
     selected = set(_stage_range(stages, to_stage))
     env = site.get("extra_env") or {}
@@ -111,6 +112,12 @@ def _preflight(site: Dict, stages: str, engine: str, to_stage: str = "mmpbsa") -
     uses_md = bool(selected & {"minimize", "equilibrate", "rest_pr", "pre_pr", "production"})
     if not uses_md:
         pass
+    elif engine == "openmm":
+        lines.append('python -c "import openmm" 2>/dev/null || { echo "ERROR: OpenMM is not '
+                     'importable (conda install -c conda-forge openmm)" >&2; exit 1; }')
+        if nonbonded == "cupotential":
+            lines.append('python -c "import nv_openmm_plugin" 2>/dev/null || { echo "ERROR: '
+                         'nv_openmm_plugin is not importable (pip install nv-openmm-plugin)" >&2; exit 1; }')
     elif engine == "sander":
         lines.append(_need(["sander.MPI", "sander"], "sander not on PATH (source AmberTools' amber.sh)"))
     elif cpu:
@@ -191,6 +198,7 @@ def render_submit_script(
     replica: int | None = None,
     engine: str = "pmemd",
     to_stage: str = "mmpbsa",
+    nonbonded: str = "openmm",
 ) -> str:
     """Render a submit script as a string. Caller writes it to disk."""
     _stage_range(stages, to_stage)
@@ -238,7 +246,7 @@ def render_submit_script(
         select_clause=select_clause, nodes_clause=nodes_clause,
         extra_directives="\n".join(directives), modules_block=modules_block,
         amber_block=amber_block, conda_block=conda_block, extra_env_block=extra_env_block,
-        preflight=_preflight(site, stages or "all", engine, to_stage),
+        preflight=_preflight(site, stages or "all", engine, to_stage, nonbonded),
         gmx_bin=gmx_bin, mpi_np=mpi_np, run_command=cli, workdir=str(workdir),
         # a site without GPUs runs pmemd.MPI, which is what the preflight checked
         cpu_export="export MDFLOW_FORCE_CPU=1" if ngpus == 0 else "",

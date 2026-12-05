@@ -26,7 +26,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from . import pdb as pdblib
 from . import render
@@ -88,9 +88,10 @@ def _run_tleap(script: str, cwd: Path) -> None:
                            f"(exit {proc.returncode}, Errors = {m[-1] if m else '?'}):\n{tail}")
 
 
-def _check_final_topology(parm: Path, rst: Path, cfg: Dict) -> Dict:
+def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 0) -> Dict:
     """Read the finished topology back and fail on what a silently skipped step
-    leaves behind: an empty file, a non-neutral system, no salt ions."""
+    leaves behind: an empty file, a non-neutral system, no salt ions, a declared
+    disulfide that is missing or bonds two distant sulfur atoms."""
     if not parm.is_file() or parm.stat().st_size == 0:
         raise RuntimeError(f"{parm} is missing or empty after the final tleap")
     _evict_amber_parmed()
@@ -108,6 +109,16 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict) -> Dict:
         "density_g_cm3": round(float(mass / 6.02214076e23 / (a * b * c * 1e-24)), 4),
         pos: names.count(pos), neg: names.count(neg), "WAT": names.count("WAT"),
     }
+    if n_disulfides:
+        ss = [b for b in top.bonds if b.atom1.name == b.atom2.name == "SG"]
+        import numpy as np
+        xyz = np.asarray(top.coordinates)
+        lengths = [float(np.linalg.norm(xyz[b.atom1.idx] - xyz[b.atom2.idx])) for b in ss]
+        summary["disulfides"] = len(ss)
+        if len(ss) != n_disulfides or max(lengths, default=0.0) > 2.5:
+            raise RuntimeError(f"final topology has {len(ss)} S-S bond(s) (lengths "
+                               f"{[round(x, 2) for x in lengths]} A) but the input declares "
+                               f"{n_disulfides} disulfide(s) of at most 2.5 A")
     print(f"[mdflow] prepare: {summary}", flush=True, file=sys.stderr)
     # The same neutrality bound as the equilibration gate (|q| < 1e-3).
     if abs(charge) >= 1e-3:
@@ -219,23 +230,61 @@ def check_prepare_reuse(cfg: Dict, a_top: Path) -> None:
             f"gives. To rebuild it run {redo_cmd('prepare')}, or restore the old settings.")
 
 
-def _check_input_connections(src: Path) -> None:
-    """LEaP scripts do not emit inter-residue bonds; reject explicit declarations."""
+ResKey = Tuple[str, int, str]          # (auth chain, residue number, insertion code)
+
+
+def _cif_disulfides(src: Path) -> List[Tuple[ResKey, ResKey]]:
+    """Cys SG - Cys SG pairs of the mmCIF struct_conn disulf records."""
+    import gemmi
+    st = gemmi.read_structure(str(src))
+    pairs = []
+    for c in st.connections:
+        if c.type != gemmi.ConnectionType.Disulf:
+            continue
+        ends = (c.partner1, c.partner2)
+        if any(p.atom_name != "SG" or p.res_id.name not in ("CYS", "CYX") for p in ends):
+            raise ValueError(f"{src}: disulf record {c.name} does not join two Cys SG atoms "
+                             f"({ends[0]} - {ends[1]}); resolve it before preparation")
+        pairs.append(tuple((p.chain_name, p.res_id.seqid.num, p.res_id.seqid.icode.strip())
+                           for p in ends))
+    return pairs
+
+
+def _pdb_disulfides(lines: List[str]) -> List[Tuple[ResKey, ResKey]]:
+    """Residue pairs of the PDB SSBOND records (columns of the PDB format)."""
+    pairs = []
+    for line in lines:
+        if not line.startswith("SSBOND"):
+            continue
+        line = line.ljust(36)
+        a = (line[15].strip(), int(line[17:21]), line[21].strip())
+        b = (line[29].strip(), int(line[31:35]), line[35].strip())
+        pairs.append((a, b))
+    return pairs
+
+
+def _check_input_connections(src: Path) -> List[Tuple[ResKey, ResKey]]:
+    """Return the Cys-Cys disulfides of the input, which prepare bonds with tleap.
+    Any other explicit inter-residue bond (covale, LINK, inter-residue CONECT) is rejected."""
     if src.suffix.lower() in (".cif", ".mmcif"):
         import gemmi
         block = gemmi.cif.read_file(str(src)).sole_block()
         kinds = [str(v).lower() for v in block.find_values("_struct_conn.conn_type_id")]
-        unsupported = [v for v in kinds if v in {"disulf", "covale"}]
+        unsupported = [v for v in kinds if v == "covale"]
+        disulfides = _cif_disulfides(src) if "disulf" in kinds else []
     else:
         lines = src.read_text(errors="replace").splitlines()
-        unsupported = ["disulf" for line in lines
-                       if line.startswith("SSBOND")]
+        unsupported = []
+        disulfides = _pdb_disulfides(lines)
         # LINK does not encode a reliable distinction between coordination and
         # covalent bonds. Resolve such inputs before topology generation.
         unsupported += ["LINK" for line in lines
                         if line.startswith("LINK  ")]
         residues = {int(line[6:11]): line[17:27] for line in lines
                     if line.startswith(('ATOM  ', 'HETATM'))}
+        atom_names = {int(line[6:11]): line[12:16].strip() for line in lines
+                      if line.startswith(('ATOM  ', 'HETATM'))}
+        ss_res = {frozenset(pair) for pair in disulfides}
         for line in lines:
             if not line.startswith('CONECT'):
                 continue
@@ -243,8 +292,13 @@ def _check_input_connections(src: Path) -> None:
                        if line[i:i + 5].strip()]
             if len(serials) < 2 or any(serial not in residues for serial in serials):
                 raise ValueError(f'{src}: invalid CONECT atom references')
-            if any(residues[serial] != residues[serials[0]] for serial in serials[1:]):
-                unsupported.append('CONECT')
+            for other in serials[1:]:
+                if residues[other] == residues[serials[0]]:
+                    continue
+                # a CONECT that restates an SSBOND (SG - SG) is the declared disulfide
+                pair = frozenset(_res_key_of_field(residues[s]) for s in (serials[0], other))
+                if not (atom_names[serials[0]] == atom_names[other] == "SG" and pair in ss_res):
+                    unsupported.append('CONECT')
     if unsupported:
         raise ValueError(
             f"{src}: {len(unsupported)} explicit inter-residue connection(s) "
@@ -253,6 +307,63 @@ def _check_input_connections(src: Path) -> None:
             "the connection records just to bypass this check. Metal coordination "
             "and covalent bonds must be resolved explicitly."
         )
+    return disulfides
+
+
+def _res_key_of_field(field: str) -> ResKey:
+    """ResKey from PDB columns 18-27 (resName, chainID, resSeq, iCode)."""
+    field = field.ljust(10)
+    return (field[4].strip(), int(field[5:9]), field[9].strip())
+
+
+def _leap_input(pdb_path: Path, ss_bonds: List[Tuple[int, int]]) -> str:
+    """Name of the PDB that tleap loads. `bond mol.N` addresses a residue by its PDB number, which
+    is ambiguous with insertion codes or repeated numbers; with disulfides, tleap reads a copy whose
+    residues are numbered 1, 2, ... in file order (the indices of _apply_disulfides). Past 9999 the
+    numbers wrap; tleap then resolves mol.N to the first residue, the solute."""
+    if not ss_bonds:
+        return pdb_path.name
+    out, prev, n = [], None, 0
+    for line in pdb_path.read_text().splitlines(keepends=True):
+        if line.startswith(("ATOM  ", "HETATM")):
+            if line[17:27] != prev:
+                n += 1
+                prev = line[17:27]
+            line = line[:22] + f"{(n - 1) % 9999 + 1:4d} " + line[27:]
+        out.append(line)
+    dst = pdb_path.with_name(pdb_path.stem + "_leap.pdb")
+    dst.write_text("".join(out))
+    return dst.name
+
+
+def _apply_disulfides(pdb_path: Path, disulfides: List[Tuple[ResKey, ResKey]]) -> List[Tuple[int, int]]:
+    """Rename the bonded Cys of `pdb_path` to CYX (dropping HG) and return each pair as the
+    1-based residue indices tleap gives the solute when it loads this file."""
+    if not disulfides:
+        return []
+    wanted = {k for pair in disulfides for k in pair}
+    lines = pdb_path.read_text().splitlines(keepends=True)
+    index: Dict[ResKey, int] = {}
+    out, prev, n = [], None, 0
+    for line in lines:
+        if line.startswith(("ATOM  ", "HETATM")):
+            key = _res_key_of_field(line[17:27])
+            if (key, line[17:20]) != prev:
+                n += 1
+                prev = (key, line[17:20])
+                index.setdefault(key, n)
+            if key in wanted:
+                if line[17:20] not in ("CYS", "CYX"):
+                    raise ValueError(f"{pdb_path}: disulfide residue {key} is {line[17:20]}, not Cys")
+                if line[12:16].strip() == "HG":
+                    continue
+                line = line[:17] + "CYX" + line[20:]
+        out.append(line)
+    missing = sorted(wanted - set(index))
+    if missing:
+        raise ValueError(f"{pdb_path}: disulfide residue(s) {missing} not found in the structure")
+    pdb_path.write_text("".join(out))
+    return [(index[a], index[b]) for a, b in disulfides]
 
 
 def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
@@ -270,7 +381,7 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
         src = (Path(cfg["_root"]) / src).resolve()
     if not src.exists():
         raise FileNotFoundError(f"input structure missing: {src}")
-    _check_input_connections(src)
+    disulfides = _check_input_connections(src)
 
     # Configured inputs inside a_top are sources, not disposable stage artifacts.
     keep = set()
@@ -299,6 +410,9 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
             doc.write_file(str(canonical_cif))
         except Exception:
             shutil.copy2(canonical_pdb, canonical_cif)
+
+    # 0b. Cys of the declared disulfides -> CYX; tleap bonds them by residue index (step 4, 9)
+    ss_bonds = _apply_disulfides(canonical_pdb, disulfides)
 
     # 1. snapshot original solute layout for TER reinsertion
     original_pdb = a_top / "complex_orig.pdb"
@@ -339,10 +453,11 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
         "custom_prep": [Path(p).name for p in ff["custom_prep"]],
         "custom_frcmod": [Path(p).name for p in ff["custom_frcmod"]],
         "buffer_A": cfg["solvent"]["buffer_A"],
-        "pdb_in": "complex.pdb",
+        "pdb_in": _leap_input(a_top / "complex.pdb", ss_bonds),
         "parm_out": "solvated.parm7",
         "rst_out": "solvated.rst7",
         "pdb_out": "solvated.pdb",
+        "ss_bonds": ss_bonds,
     }
     leap1 = a_top / "leap1.in"
     render.render_to("leap_solvate.in.j2", leap_ctx, leap1)
@@ -394,10 +509,11 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     # before they take the complex.* names the pipeline keys on
     leap2 = a_top / "leap2.in"
     render.render_to("leap_resolvate.in.j2", {
-        **leap_ctx, "pdb_in": "ionized.pdb", "parm_out": "final.parm7",
+        **leap_ctx, "pdb_in": _leap_input(a_top / "ionized.pdb", ss_bonds), "parm_out": "final.parm7",
         "rst_out": "final.rst7", "pdb_out": "final.pdb"}, leap2)
     _run_tleap("leap2.in", a_top)
-    summary = _check_final_topology(a_top / "final.parm7", a_top / "final.rst7", cfg)
+    summary = _check_final_topology(a_top / "final.parm7", a_top / "final.rst7", cfg,
+                                    n_disulfides=len(ss_bonds))
     summary["built_from"] = prepare_fingerprint(cfg)
     render.atomic_write_text(a_top / "prepare_summary.json", json.dumps(summary, indent=2) + "\n")
     for ext in ("pdb", "rst7", "parm7"):        # parm7 last: its presence marks success
