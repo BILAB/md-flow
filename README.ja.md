@@ -105,8 +105,8 @@ JSON オブジェクトが追記されます。中身は `ts`、`event`、`stage
 （`pipeline_start`、`stage_start`、`segment_start`、`segment_done`、
 `stage_done`、`stage_skipped`、`gate`、`failed`、`interrupted`、`pipeline_done`）ごとの項目です。`status.json` は
 変化のたびに書き直され、`state`（`running`、`failed`、`done` のいずれか）、`stage`、`segment`、
-`updated`、`host`、`pid`、失敗した場合は `error`（その種類とメッセージ）を持ちます。失敗した
-レプリカは自分のディレクトリのファイルにだけ現れるため、
+`updated`、`host`、`pid`、失敗した場合は `error`（その種類とメッセージ）を持ちます。レプリカの失敗は
+そのレプリカのディレクトリのファイルにだけ記録されるため、
 `jq -r '[input_filename, .state, .stage, .segment] | @tsv' rep*/status.json` ですべての
 レプリカを一度に一覧できます。gate で不合格になった場合は `stage: gate` となり、項目とその理由は
 `run.log` にあります。外部から停止された実行（walltime、ノードの喪失）は `failed` を書けません。
@@ -422,7 +422,7 @@ mdflow sample -a analysis -o nac_snapshots --method cluster --count 5 --seed 17 
 mdflow report -a analysis -o report.html --snapshots snapshots
 ```
 
-解析と採取には cpptraj とパッケージの数値計算の依存関係を使います。
+解析と採取には、cpptraj と、パッケージが依存する数値計算のライブラリを使います。
 報告書の作成にはオプションの `report` extra が必要です。既存の結果を守るため、出力先の path は
 まだ存在しない path にしてください。報告書は編集可能な Markdown 版と同じデータを使い、失敗した入力や
 除外した入力を記録し、採取した各フレームの出所の情報を保持します。
