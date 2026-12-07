@@ -78,6 +78,17 @@ Differences to know:
   segments are reused. The settings each segment ran with are in its
   `run_record.jsonl` (`argv`) and at the top of its `.out`.
 
+Checked against pmemd (`docs/validation.md`, entry of 2026-12-07; 1UBQ in OPC
+water, three 10 ns replicas per engine, on two GPU models with Amber 26 and
+OpenMM 8.6.1, and with Amber 24 and OpenMM 8.4.0):
+
+- Density, Cα RMSD and a salt-bridge distance agree.
+- With OpenMM the printed temperature is 0.45–0.46 K higher and the potential
+  energy 206–211 kcal/mol (0.29 %) lower. Single points on the same frames differ by
+  3 kcal/mol on average, so the difference comes from the dynamics, not from
+  the energy function. The two engines use different Langevin integrators;
+  whether that explains the difference was not tested.
+
 ## cuPotential
 
 [cuPotential](https://docs.nvidia.com/cuda/cupotential) is an NVIDIA CUDA-X

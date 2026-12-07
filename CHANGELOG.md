@@ -44,6 +44,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   variance each PCA component explains, a within-replica standard error from the
   statistical inefficiency, and the mean, SD and standard error across replicas.
   Both reports show the new tables and figures.
+- `docs/validation.md`: pmemd against the OpenMM engine over three 10 ns
+  replicas each, on two GPU models. Density, Cα RMSD and a salt-bridge distance
+  agree; the printed temperature (0.45–0.46 K) and potential energy (0.29 %)
+  differ, and single points on the same frames place the difference in the
+  dynamics, not the energy function.
 
 ### Agent workflow
 

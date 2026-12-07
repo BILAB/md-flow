@@ -7,6 +7,101 @@ showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct
 facts.
 
+## 2026-12-07 — pmemd against the OpenMM engine (1UBQ, 3 × 10 ns each, two GPUs)
+
+**Scope.** Whether 10 ns production runs with `md.engine: openmm` give the same
+averages as runs with `md.engine: pmemd`, the comparison the earlier entries left
+open.
+
+**Environment.** Both conditions were run in two environments, with the code at
+4443a8f.
+
+- A: one NVIDIA GB200 GPU (compute capability 10.0) of an aarch64 node per
+  condition, driver 610.57.04, on two nodes of the same model. pmemd.cuda_SPFP
+  of Amber 26. conda-forge (linux-aarch64) Python 3.12.16, OpenMM 8.6.1
+  (`cuda-version` 12.9), AmberTools 26.0, GROMACS 2026.3, ParmEd 4.3.1 and NumPy
+  2.5.5; conda-forge has no CUDA build of OpenMM 8.4 for linux-aarch64.
+- B: one NVIDIA GeForce RTX 3090 (SM 8.6), driver 595.84, both conditions on the
+  same GPU. pmemd.cuda_SPFP of Amber 24. conda-forge Python 3.12.16, OpenMM
+  8.4.0 (`cuda-version` 12.6), AmberTools 26.0, GROMACS 2026.3 and ParmEd 4.3.1.
+
+In both, OpenMM ran on the CUDA platform in mixed precision and minimisation
+with pmemd used pmemd.MPI on 8 processes. The single points of section 2 ran on
+a CPU with sander of AmberTools 26.0 and OpenMM 8.4.0 (CPU platform).
+
+**System.** The 1UBQ system and settings of the 2026-11-30 long-run entry (22,479
+atoms, OPC water, `replicas: 3`, production 10 ns per replica at 2 fs in 10
+segments, energies and frames every 10 ps, `cut=10.0`, `gamma_ln=2.0`, Monte
+Carlo barostat). The two conditions differ only in `md.engine`. Each run
+built its own topology; the four files are identical apart from the date line.
+
+### 1. Averages
+
+The first 1 ns of each replica is discarded and the remaining 9 ns averaged, with
+the criterion of the 2026-11-30 entry: the conditions agree when
+|m_omm − m_pmemd| < 2 √(se_pmemd² + se_omm²), where m is the mean of the three
+replica means and se their standard error; temperature and density must also
+differ by less than 0.5 K and 0.002 g/cm³. Cα RMSD is to the first production
+frame.
+
+Environment A (GB200, Amber 26, OpenMM 8.6.1):
+
+| observable | pmemd: replica means | OpenMM: replica means | Δ (omm − pmemd) | 2σ of Δ | agree |
+| --- | --- | --- | --- | --- | --- |
+| T (K) | 300.05, 300.09, 299.99 | 300.39, 300.54, 300.59 | 0.46 | 0.13 | **no** |
+| EPtot (kcal/mol) | −71,771.5, −71,773.5, −71,783.8 | −71,980.5, −71,985.4, −71,980.8 | −205.97 | 8.26 | **no** |
+| density (g/cm³) | 1.0263, 1.0263, 1.0265 | 1.0262, 1.0263, 1.0261 | −0.0002 | 0.0002 | yes |
+| Cα RMSD (Å) | 1.39, 1.53, 1.40 | 1.99, 1.47, 1.58 | 0.24 | 0.33 | yes |
+| K11 NZ–E34 CD (Å) | 4.95, 4.22, 7.11 | 6.90, 6.24, 3.52 | 0.13 | 2.70 | yes |
+
+Environment B (RTX 3090, Amber 24, OpenMM 8.4.0):
+
+| observable | pmemd: replica means | OpenMM: replica means | Δ (omm − pmemd) | 2σ of Δ | agree |
+| --- | --- | --- | --- | --- | --- |
+| T (K) | 299.85, 300.01, 300.07 | 300.48, 300.41, 300.38 | 0.45 | 0.15 | **no** |
+| EPtot (kcal/mol) | −71,781.4, −71,782.8, −71,764.0 | −71,985.2, −71,991.5, −71,984.8 | −211.11 | 12.86 | **no** |
+| density (g/cm³) | 1.0263, 1.0264, 1.0261 | 1.0262, 1.0262, 1.0261 | −0.0001 | 0.0002 | yes |
+| Cα RMSD (Å) | 1.28, 1.66, 1.41 | 1.75, 0.96, 1.42 | −0.07 | 0.51 | yes |
+| K11 NZ–E34 CD (Å) | 10.28, 3.51, 4.07 | 6.64, 4.47, 5.25 | −0.50 | 4.52 | yes |
+
+The two environments give the same result. Density, Cα RMSD and the salt-bridge
+distance agree. With OpenMM the printed temperature is 0.45–0.46 K higher and
+the potential energy 206–211 kcal/mol (0.29 %) lower. The OpenMM runs also
+reproduce the values of the 2026-11-30 entry (T 300.34–300.51 K, EPtot −71,982
+to −71,991 kcal/mol).
+
+Production speed as printed, pmemd and OpenMM: 618–627 and 905–907 ns/day in A,
+390–393 and 543–544 ns/day in B. From the end of equilibration to the end of the
+30 ns took 1 h 10 min and 50 min in A, 1 h 53 min and 1 h 23 min in B. Both
+engines wrote a NetCDF restart file at the end of every production segment.
+
+### 2. Single points on the same frames
+
+The restart frames at 5 and 10 ns of every replica of both conditions in
+environment A (12 frames) were evaluated with sander (`cut=10.0`, `dsum_tol`
+1e-6, as in the pmemd runs) and with the System the OpenMM engine builds, at the
+PME tolerance of the runs (5e-4) and at 1e-6:
+
+- EPtot, OpenMM − sander on the same frame: mean −3.2, SD 1.3, range −6.1 to
+  −1.4 kcal/mol at 5e-4; mean −2.92, SD 0.08 at 1e-6. The two energy functions
+  agree to 0.004 %.
+- The EPtot of frames from the OpenMM runs is 209 kcal/mol lower than that of
+  frames from the pmemd runs, whichever program evaluates them (six frames each).
+
+The EPtot difference in section 1 therefore comes from the configurations the
+runs visited, not from how the energy is computed. The engines integrate Langevin
+dynamics with different schemes at the same 2 fs step (pmemd's `ntt=3`
+integrator and OpenMM's `LangevinMiddleIntegrator`), and each prints the
+temperature from its own velocities. Whether that explains the differences in
+temperature and potential energy was not tested.
+
+### Not checked in this entry
+
+- The cause of the temperature and EPtot differences, for example with runs at a
+  smaller time step.
+- Ligand complexes, restrained production runs and MM/PBSA against pmemd.
+- cuPotential against pmemd.
+
 ## 2026-12-03 — cuPotential on a Blackwell GPU (RTX 5080)
 
 **Scope.** Whether the OpenMM engine and cuPotential run on a Blackwell GPU, which
