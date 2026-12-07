@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import base64
+import csv
 from importlib.resources import files
 import json
 from pathlib import Path
 import shutil
 
 from jinja2 import Environment, StrictUndefined
-from .analysis import AnalysisError, _json, file_hash, load_completed
+import numpy as np
+
+from .analysis import OBSERVABLE_UNITS, AnalysisError, _json, file_hash, load_completed
 
 
 def _data_uri(path: Path, mime: str) -> str:
@@ -19,24 +22,37 @@ def _markdown(value) -> str:
     return str(value).replace("|", "\\|").replace("\n", " ").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _plots(result: dict, frames: list[dict], directory: Path) -> list[dict]:
+HELIX, STRAND = {"Alpha", "3-10", "Pi"}, {"Extended", "Bridge", "Para", "Anti"}
+
+
+def _format(value, digits: int = 4) -> str:
+    return "—" if value is None else f"{value:.{digits}g}"
+
+
+def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path) -> list[dict]:
     try:
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.colors import LinearSegmentedColormap
+        from matplotlib.ticker import FuncFormatter, MaxNLocator
     except ImportError as exc:
         raise AnalysisError("Report figures require matplotlib>=3.6; install the report extra") from exc
     replicas = [rep for rep in result["replicas"] if rep["status"] == "included"]
+    by_replica = {rep["id"]: [f for f in frames if f["replica"] == rep["id"]] for rep in replicas}
     palette = ["#256b8b", "#b15c26", "#557e3a", "#8a527c", "#645e56"]
     plots = []
+
+    def style(ax, xlabel, ylabel):
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(ylabel)
+        ax.tick_params(direction="in", top=True, right=True)
+        ax.grid(alpha=0.15)
 
     def figure(name, xlabel, ylabel):
         fig = Figure(figsize=(8, 4.2), constrained_layout=True)
         FigureCanvasAgg(fig)
         ax = fig.subplots()
-        ax.set_xlabel(xlabel)
-        ax.set_ylabel(ylabel)
-        ax.tick_params(direction="in", top=True, right=True)
-        ax.grid(alpha=0.15)
+        style(ax, xlabel, ylabel)
         return fig, ax
 
     def save(fig, ax, name, title, caption, legend=True):
@@ -47,25 +63,43 @@ def _plots(result: dict, frames: list[dict], directory: Path) -> list[dict]:
         plots.append({"name": name, "title": title, "caption": caption,
                       "relative": path.name, "data": _data_uri(path, "image/png")})
 
-    fig, ax = figure("rmsd", "Time (ns)", "RMSD (Å)")
+    def series(name, ylabel, title, caption, parts, points=False):
+        """One figure of framewise values against time; parts are (label, line style, value of a frame).
+
+        ``points`` draws unjoined markers on a fixed -180 to 180 axis, for periodic angles.
+        """
+        fig, ax = figure(name, "Time (ns)", ylabel)
+        if points:
+            ax.set_ylim(-180, 180)
+            ax.set_yticks(range(-180, 181, 60))
+        for i, rep in enumerate(replicas):
+            data = by_replica[rep["id"]]
+            time = [f["time_ps"] / 1000 for f in data]
+            for label, line, value in parts:
+                ax.plot(time, [value(f) for f in data], "o" if points else line, markersize=2.5,
+                        color=palette[i % len(palette)], linewidth=1, label=f"{rep['id']} {label}".strip())
+        save(fig, ax, name, title, caption)
+
+    series("rmsd", "RMSD (Å)", "RMSD under the common protein fit",
+           "Protein and substrate measurements use the same fitted frame; the substrate is not fitted separately.",
+           [("protein", "-", lambda f: f["protein_rmsd_A"]), ("substrate", "--", lambda f: f["substrate_rmsd_A"])])
+    by_residue = all("rmsf_by_residue" in rep for rep in replicas)
+    fig, ax = figure("rmsf", "Residue number" if by_residue else "Original topology atom index", "RMSF (Å)")
     for i, rep in enumerate(replicas):
-        data = [f for f in frames if f["replica"] == rep["id"]]
-        time = [f["time_ps"] / 1000 for f in data]
-        color = palette[i % len(palette)]
-        for key, style, label in (("protein", "-", "protein"), ("substrate", "--", "substrate")):
-            ax.plot(time, [f[f"{key}_rmsd_A"] for f in data], style, color=color,
-                    linewidth=1, label=f"{rep['id']} {label}")
-    save(fig, ax, "rmsd", "RMSD under the common protein fit",
-         "Protein and substrate measurements use the same fitted frame; the substrate is not fitted separately.")
-    fig, ax = figure("rmsf", "Original topology atom index", "RMSF (Å)")
-    for i, rep in enumerate(replicas):
-        ax.plot([v["atom"] for v in rep["rmsf"]], [v["rmsf_A"] for v in rep["rmsf"]],
+        rows = rep["rmsf_by_residue"] if by_residue else rep["rmsf"]
+        ax.plot([v["residue" if by_residue else "atom"] for v in rows], [v["rmsf_A"] for v in rows],
                 label=rep["id"], color=palette[i % len(palette)], linewidth=1)
-    save(fig, ax, "rmsf", "Atomic fluctuations after fitting",
-         "Fluctuations are measured around each replica's fitted mean coordinates.")
-    fig, ax = figure("pca", "PC1 (Å)", "PC2 (Å)" if result["pca"]["components"] > 1 else "Replica")
+    save(fig, ax, "rmsf", "Residue fluctuations after fitting" if by_residue else "Atomic fluctuations after fitting",
+         "Mass-weighted fluctuation of the selected atoms of each residue around each replica's fitted mean "
+         "coordinates." if by_residue else "Fluctuations are measured around each replica's fitted mean coordinates.")
+    explained = result["pca"].get("explained_fraction")
+
+    def component(i):
+        return f"PC{i + 1} (Å)" if explained is None else f"PC{i + 1} (Å; {100 * explained[i]:.1f}% of variance)"
+
+    fig, ax = figure("pca", component(0), component(1) if result["pca"]["components"] > 1 else "Replica")
     for i, rep in enumerate(replicas):
-        data = [f for f in frames if f["replica"] == rep["id"]]
+        data = by_replica[rep["id"]]
         ax.scatter([f["pc"][0] for f in data],
                    [f["pc"][1] for f in data] if result["pca"]["components"] > 1 else [i] * len(data),
                    s=7, alpha=0.55, color=palette[i % len(palette)], label=rep["id"])
@@ -85,16 +119,216 @@ def _plots(result: dict, frames: list[dict], directory: Path) -> list[dict]:
              "Exact configured geometry boundaries; overlapping channel hits count once per frame. "
              "No confidence interval or independent-frame assumption.", False)
     for index, observable in enumerate(result["observables"]):
-        unit = "Å" if observable["kind"] == "distance" else "degrees"
-        fig, ax = figure(f"observable_{index}", "Time (ns)", f"{observable['id']} ({unit})")
-        for i, rep in enumerate(replicas):
-            data = [f for f in frames if f["replica"] == rep["id"]]
-            ax.plot([f["time_ps"] / 1000 for f in data],
-                    [f["observables"][observable["id"]] for f in data],
-                    color=palette[i % len(palette)], label=rep["id"], linewidth=1)
-        save(fig, ax, f"observable_{index}", f"Geometry: {observable['id']}",
-             f"{observable['kind'].capitalize()} from the explicit topology atom masks.")
+        kind, name = observable["kind"], observable["id"]
+        caption = f"{kind.capitalize()} from the explicit topology atom masks."
+        if kind == "dihedral":
+            caption = ("Dihedral angle of the four listed atoms, from −180° to 180°. "
+                       "Points are not joined, because the angle is periodic.")
+        elif kind == "min_distance":
+            caption = "Shortest of the listed atom-pair distances in each frame."
+        elif observable.get("center") is not None:
+            caption = f"Distance between the centres of {observable['center']} of the two atom groups."
+        series(f"observable_{index}", f"{name} ({OBSERVABLE_UNITS[kind]})", f"Geometry: {name}", caption,
+               [("", "-", lambda f, name=name: f["observables"][name])], points=kind == "dihedral")
+    measured = list(replicas[0].get("measures", {})) if replicas else []
+    definitions = {(section, entry["id"]): entry for section, entries in result.get("measures", {}).items()
+                   if isinstance(entries, list) for entry in entries}
+
+    def measure(key):
+        return lambda f: f["measures"][key]
+
+    for index, (section, name) in enumerate(dict.fromkeys(tuple(key.split(".")[:2]) for key in measured
+                                                           if not key.startswith("secondary_structure."))):
+        entry, stem = definitions[(section, name)], f"{section}.{name}"
+        if section == "water_sites":
+            shells = [("first shell", f"{stem}.first_shell"), ("second shell", f"{stem}.second_shell")]
+            most = int(max(f["measures"][key] for _, key in shells for f in frames))
+            fig = Figure(figsize=(8, 3.6), constrained_layout=True)
+            FigureCanvasAgg(fig)
+            axes = fig.subplots(1, 2, sharey=True)
+            width = 0.8 / len(replicas)
+            for ax, (label, key) in zip(axes, shells):
+                style(ax, f"Water molecules in the {label}", "Fraction of analyzed frames" if ax is axes[0] else "")
+                for i, rep in enumerate(replicas):
+                    counts = np.bincount([int(round(f["measures"][key])) for f in by_replica[rep["id"]]],
+                                         minlength=most + 1)
+                    ax.bar(np.arange(most + 1) + (i - (len(replicas) - 1) / 2) * width, counts / counts.sum(),
+                           width * 0.85, color=palette[i % len(palette)], label=rep["id"])
+                ax.set_xticks(range(most + 1))
+            save(fig, axes[1], f"measure_{index}", f"Water near the site: {name}",
+                 f"Fraction of analyzed frames with each number of water molecules within {entry['first_shell']} Å "
+                 f"of the site atoms (first shell) and from there to {entry['second_shell']} Å (second shell).")
+        elif section == "contacts":
+            series(f"measure_{index}", "Atom pairs in contact", f"Contacts: {name}",
+                   f"Atom pairs of the two selections within {entry['cutoff']} Å. Native pairs are also in "
+                   "contact in the reference structure; the total adds the other pairs.",
+                   [("native", "-", measure(f"{stem}.native")), ("total", "--", measure(f"{stem}.total"))])
+        elif section == "radius_of_gyration":
+            series(f"measure_{index}", "Radius of gyration (Å)", f"Radius of gyration: {name}",
+                   "Mass-weighted radius of gyration of the selected atoms.", [("", "-", measure(stem))])
+        else:
+            series(f"measure_{index}", "Solvent-accessible surface area (Å²)", f"Solvent-accessible surface: {name}",
+                   "LCPO estimate for the selected atoms within their solute.", [("", "-", measure(stem))])
+    classes = [key.split(".", 1)[1] for key in measured if key.startswith("secondary_structure.")]
+    if classes:
+        def total(names):
+            return lambda f: sum(f["measures"][f"secondary_structure.{name}"] for name in classes if name in names)
+        series("secondary_structure", "Fraction of residues", "Secondary structure content",
+               "DSSP classes of the selected residues. Helix sums α, 3-10 and π helices; "
+               "strand sums extended strands and bridges.",
+               [("helix", "-", total(HELIX)), ("strand", "--", total(STRAND))])
+    if replicas and all("correlation" in rep for rep in replicas):
+        matrix = np.mean([np.loadtxt(analysis_dir / rep["correlation"]["file"], ndmin=2) for rep in replicas], axis=0)
+        residues = [result["atoms"][i - 1]["residue"] for i in result["selection_indices"]["correlation"]]
+        distinct = len(set(residues)) == len(residues)
+        fig = Figure(figsize=(6.4, 5.2), constrained_layout=True)
+        FigureCanvasAgg(fig)
+        ax = fig.subplots()
+        image = ax.imshow(matrix, origin="lower", vmin=-1, vmax=1, interpolation="nearest", aspect="auto",
+                          cmap=LinearSegmentedColormap.from_list("correlation", ["#2370cd", "#efefef", "#ec4647"]))
+        fig.colorbar(image, ax=ax, shrink=0.85).set_label("Correlation of displacements")
+        for axis in (ax.xaxis, ax.yaxis):
+            axis.set_major_locator(MaxNLocator(nbins=6, integer=True))
+            if distinct:
+                axis.set_major_formatter(FuncFormatter(
+                    lambda x, _: str(residues[int(round(x))]) if 0 <= round(x) < len(residues) else ""))
+        ax.set_xlabel("Residue number" if distinct else "Atom, in the order of the selection")
+        ax.set_ylabel("Residue number" if distinct else "Atom, in the order of the selection")
+        save(fig, ax, "correlation", "Correlated motion of the selected atoms",
+             "Mean over the included replicas of the normalised covariance of atomic displacements after fitting: "
+             "1 for atoms that move together, −1 for atoms that move in opposite directions.", False)
+    thermo = {}
+    for rep in replicas:
+        if "thermo" in rep:
+            with (analysis_dir / rep["thermo"]["file"]).open(newline="", encoding="utf-8") as stream:
+                rows = list(csv.DictReader(stream))
+            thermo[rep["id"]] = {key: [float(row[key]) for row in rows] for key in rows[0]}
+    panels = [(key, label) for key, label in (("temperature_K", "Temperature (K)"),
+                                              ("density_g_cm3", "Density (g/cm³)"),
+                                              ("potential_energy_kcal_mol", "Potential energy (kcal/mol)"))
+              if thermo and all(key in table for table in thermo.values())]
+    if panels:
+        fig = Figure(figsize=(8, 1.9 * len(panels) + 0.9), constrained_layout=True)
+        FigureCanvasAgg(fig)
+        axes = fig.subplots(len(panels), 1, sharex=True, squeeze=False)[:, 0]
+        for ax, (key, label) in zip(axes, panels):
+            style(ax, "", label)
+            for i, rep in enumerate(replicas):
+                if rep["id"] in thermo:
+                    ax.plot([t / 1000 for t in thermo[rep["id"]]["time_ps"]], thermo[rep["id"]][key],
+                            color=palette[i % len(palette)], linewidth=1, label=rep["id"])
+        axes[-1].set_xlabel("Time (ns)")
+        save(fig, axes[0], "thermo", "Thermodynamic records of the analyzed window",
+             "Instantaneous values from the MD output records inside the analyzed time window.")
     return plots
+
+
+def _tables(result: dict) -> dict[str, list[dict]]:
+    """Summary tables by report section; every number is copied from result.json."""
+    tables = {"structure": [], "energy": [], "methods": [], "supplement": []}
+    included = [rep for rep in result["replicas"] if rep["status"] == "included"]
+    across = result.get("across_replicas")
+    names = across["replicas"] if across else []
+    mmpbsa = result["mmpbsa"]
+
+    def statistics(label, item, digits=4):
+        return [label, str(item["n"]), _format(item["mean"], digits), _format(item["std_dev"], digits),
+                _format(item["std_error"], digits), *[_format(item["values"].get(name), digits) for name in names]]
+
+    if across:
+        rows = [[name, item["unit"], *statistics(name, item)[1:]] for name, item in across["quantities"].items()
+                if not name.startswith("mmpbsa.")]
+        tables["structure"].append({
+            "title": "Averages across replicas",
+            "caption": "Each replica contributes one time average. SD is the sample standard deviation over "
+                       "replicas and SE is SD divided by the square root of n. Dihedral means are circular.",
+            "columns": ["Quantity", "Unit", "n", "Mean", "SD", "SE", *names], "rows": rows})
+        for name, pairs in across["hbonds"].items():
+            entry = next(item for item in result["measures"]["hbonds"] if item["id"] == name)
+            shown = pairs[:15]
+            tables["structure"].append({
+                "title": f"Hydrogen bonds: {name}",
+                "caption": f"Fraction of analyzed frames with the donor–acceptor distance within {entry['distance']} Å "
+                           f"and the donor–hydrogen–acceptor angle at least {entry['angle']}°. "
+                           f"The {len(shown)} most occupied of {len(pairs)} pairs are listed.",
+                "columns": ["Acceptor", "Donor hydrogen", "Donor", *names, "Mean", "SE"],
+                "rows": [[pair["acceptor"], pair["donor_hydrogen"], pair["donor"],
+                          *[_format(pair["values"][rep], 3) for rep in names],
+                          _format(pair["mean"], 3), _format(pair["std_error"], 2)] for pair in shown]})
+            bridges = {}
+            for rep in included:
+                for bridge in rep["hbonds"][name].get("water_bridges", []):
+                    bridges.setdefault(" – ".join(bridge["residues"]), {})[rep["id"]] = bridge["fraction"]
+            if bridges:
+                ranked = sorted(bridges.items(), key=lambda item: (-sum(item[1].values()), item[0]))[:15]
+                tables["structure"].append({
+                    "title": f"Water bridges: {name}",
+                    "caption": "Fraction of analyzed frames in which one water molecule is hydrogen-bonded to all "
+                               f"listed residues. The {len(ranked)} most frequent of {len(bridges)} bridges are listed.",
+                    "columns": ["Bridged residues", *names],
+                    "rows": [[label, *[_format(values.get(rep, 0.0), 3) for rep in names]]
+                             for label, values in ranked]})
+    if mmpbsa["status"] == "by_replica" and across:
+        rows = [statistics(name.split(".", 1)[1], item, 5) for name, item in across["quantities"].items()
+                if name.startswith("mmpbsa.")]
+        if rows:
+            unit = next(item["unit"] for name, item in across["quantities"].items() if name.startswith("mmpbsa."))
+            tables["energy"].append({
+                "title": "Energy terms across replicas",
+                "caption": f"Terms of the binding difference (complex − receptor − ligand) in {unit}. Each replica "
+                           "contributes the mean reported by MMPBSA.py; SD and SE are over replicas.",
+                "columns": ["Term", "n", "Mean", "SD", "SE", *names], "rows": rows})
+        residues = sorted(across.get("mmpbsa_decomposition", []), key=lambda row: -abs(row["total"]["mean"]))[:10]
+        deviation = "SE of total over replicas"
+    else:
+        if mmpbsa["status"] == "parsed" and mmpbsa.get("components"):
+            tables["energy"].append({
+                "title": "Energy terms",
+                "caption": f"Terms of the binding difference (complex − receptor − ligand) in {mmpbsa['units']}. "
+                           "SD and SE are those reported by MMPBSA.py over frames, not corrected for frame correlation.",
+                "columns": ["Term", "Mean", "Reported SD", "Reported SE"],
+                "rows": [[item["name"], _format(item["mean"], 5), _format(item["reported_std_dev"], 5),
+                          _format(item["reported_std_error"], 5)] for item in mmpbsa["components"]]})
+        residues = sorted(mmpbsa.get("decomposition", {}).get("residues", []),
+                          key=lambda row: -abs(row["total"]["mean"]))[:10]
+        deviation = "Reported SE of total"
+    if residues:
+        tables["energy"].append({
+            "title": "Largest per-residue contributions",
+            "caption": "The residues with the largest absolute total contribution to the binding difference. "
+                       "Residue numbers follow the MMPBSA.py complex topology, without solvent and ions.",
+            "columns": ["Residue", "Partner", "van der Waals", "Electrostatic", "Polar solvation",
+                        "Nonpolar solvation", "Total", deviation],
+            "rows": [[f"{row['resname']} {row['residue']}", row["partner"],
+                      *[_format(row[term]["mean"], 4) for term in ("van_der_waals", "electrostatic",
+                                                                  "polar_solvation", "nonpolar_solvation", "total")],
+                      _format(row["total"].get("std_error", row["total"].get("reported_std_error")), 3)]
+                     for row in residues]})
+    rows = []
+    for section, entries in result.get("measures", {}).items():
+        for entry in entries if isinstance(entries, list) else [entries]:
+            rows.append([section, entry.get("id", "—"),
+                         "; ".join(f"{key}: {value}" for key, value in entry.items() if key != "id")])
+    if rows:
+        tables["methods"].append({"title": "Optional measurements",
+                                  "caption": "Selections and cutoffs as configured; distances in Å, angles in degrees.",
+                                  "columns": ["Measurement", "ID", "Settings"], "rows": rows})
+    rows = []
+    for rep in included:
+        for name, error in rep.get("correlated_error", {}).items():
+            estimated = error["status"] == "estimated"
+            rows.append([rep["id"], name, str(error["frames"]),
+                         _format(error["statistical_inefficiency"], 3) if estimated else "—",
+                         _format(error["effective_samples"], 3) if estimated else "—",
+                         _format(error["std_error"], 3) if estimated else error["reason"]])
+    if rows:
+        tables["supplement"].append({
+            "title": "Within-replica standard errors",
+            "caption": "Standard error of each time average, from the statistical inefficiency g of the series: "
+                       "frames divided by g count as independent samples. Thermodynamic series count MD output "
+                       "records instead of frames.",
+            "columns": ["Replica", "Series", "Frames", "g", "Effective samples", "SE"], "rows": rows})
+    return tables
 
 
 def write_report(analysis_dir: Path, output_path: Path, *, sampling_dir: Path | None = None) -> dict:
@@ -115,7 +349,7 @@ def write_report(analysis_dir: Path, output_path: Path, *, sampling_dir: Path | 
     assets.mkdir(parents=True, exist_ok=False)
     _json(assets / "status.json", {"status": "running"})
     try:
-        plots = _plots(result, frames, assets)
+        plots = _plots(result, frames, assets, analysis_dir)
         links = []
         for name in ("result.json", "config.json", "frames.csv", "frames.json", "pca.json"):
             source = analysis_dir / name
@@ -164,7 +398,8 @@ def write_report(analysis_dir: Path, output_path: Path, *, sampling_dir: Path | 
         (assets / "writing_template.html").write_text(html_writing, encoding="utf-8")
         links.append({"name": "writing_template.html", "relative": "writing_template.html",
                       "data": _data_uri(assets / "writing_template.html", "text/html")})
-        context = {"result": result, "plots": plots, "snapshots": snapshots, "links": links,
+        context = {"result": result, "plots": plots, "tables": _tables(result),
+                   "snapshots": snapshots, "links": links,
                    "assets_name": assets.name, "writing": writing,
                    "report_css": template_dir.joinpath("report.css").read_text(encoding="utf-8"),
                    "master_css": template_dir.joinpath("master.css").read_text(encoding="utf-8"),

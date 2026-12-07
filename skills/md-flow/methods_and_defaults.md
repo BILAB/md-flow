@@ -157,7 +157,20 @@ Sources: `src/mdflow/analysis.py`,
   PCA uses pooled included frames, one mean, unweighted Cartesian coordinates in
   Å, SVD, and covariance denominator `N−1`. Unequal trajectory lengths receive
   unequal frame weight. Block means are descriptive; the final partial block is
-  marked, and no confidence interval or convergence decision is calculated.
+  marked, and no convergence decision is calculated.
+- Standard errors are of two kinds. Within a replica, SE = SD √(g/N) with the
+  statistical inefficiency g from the autocorrelation function summed to its
+  first non-positive value ([Chodera et al. 2007](https://doi.org/10.1021/ct0502864));
+  dihedrals use deviations from the circular mean. Across replicas, each
+  included replica contributes one time average and SE = SD/√n with the sample
+  SD. Neither is calculated by pooling frames of different replicas.
+- Hydrogen bonds, water shells, radius of gyration, surface area, contacts,
+  secondary structure and displacement correlations are measured by cpptraj
+  ([Roe and Cheatham 2013](https://doi.org/10.1021/ct400341p)) with the masks and
+  cutoffs given in the analysis YAML; there are no default cutoffs. Surface
+  areas use LCPO ([Weiser et al. 1999](https://doi.org/10.1002/(SICI)1096-987X(19990130)20:2%3C217::AID-JCC4%3E3.0.CO;2-A))
+  and secondary structure DSSP ([Kabsch and Sander 1983](https://doi.org/10.1002/bip.360221211)).
+  The second water shell is the count between the two cutoffs.
 - Sampling requires `--method`, `--count`, and `--seed`; there are no default
   values for them. `uniform` selects evenly spaced eligible frame indices
   (the middle index for one frame). `cluster` uses seeded k-means in retained

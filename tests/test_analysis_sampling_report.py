@@ -555,3 +555,368 @@ def test_report_shared_data_portability_and_no_overwrite(real_analysis):
     assert "report%20with%20spaces_assets/rmsd.png" in Path(spaced["markdown"]).read_text()
     with pytest.raises(FileExistsError):
         write_report(out, tmp_path / "report.md")
+
+
+def test_circular_statistics_for_dihedrals():
+    from mdflow.analysis import circular_mean, correlated_error, replica_statistics
+
+    mean, length = circular_mean([179, -179])
+    assert abs(mean) == pytest.approx(180)
+    assert length == pytest.approx(np.cos(np.deg2rad(1)))
+    summary = block_summary([170, -170, 175, -175], 2, periodic=True)
+    assert summary["circular"] is True
+    assert [abs(block["mean"]) for block in summary["blocks"]] == pytest.approx([180, 180])
+    assert summary["mean_resultant_length"] > 0.98
+    assert block_summary([170, -170], 2)["mean"] == 0  # the arithmetic mean of the same values
+    across = replica_statistics({"r1": 179.0, "r2": -179.0}, periodic=True)
+    assert abs(across["mean"]) == pytest.approx(180)
+    assert across["std_dev"] == pytest.approx(np.sqrt(2))
+    wrapped = correlated_error([179, -179, 178, -178, 179, -179, 178, -178], periodic=True)
+    assert wrapped["status"] == "estimated" and wrapped["std_error"] < 1
+
+
+def test_replica_statistics_use_one_value_per_replica():
+    from mdflow.analysis import replica_statistics
+
+    statistics = replica_statistics({"r1": 1.0, "r2": 2.0, "r3": 3.0})
+    assert (statistics["n"], statistics["mean"], statistics["std_dev"]) == (3, 2.0, 1.0)
+    assert statistics["std_error"] == pytest.approx(1 / np.sqrt(3))
+    single = replica_statistics({"r1": 4.0})
+    assert (single["mean"], single["std_dev"], single["std_error"]) == (4.0, None, None)
+    with pytest.raises(AnalysisError):
+        replica_statistics({})
+    with pytest.raises(AnalysisError, match="finite"):
+        replica_statistics({"r1": float("nan")})
+
+
+def test_correlated_error_counts_effective_samples():
+    from mdflow.analysis import correlated_error
+
+    rng = np.random.default_rng(7)
+    noise = rng.normal(size=4000)
+    white = correlated_error(noise)
+    assert white["status"] == "estimated" and white["statistical_inefficiency"] < 1.5
+    assert white["std_error"] == pytest.approx(noise.std(ddof=1) / np.sqrt(4000), rel=0.25)
+    series = np.zeros(4000)
+    for i in range(1, 4000):
+        series[i] = 0.9 * series[i - 1] + noise[i]
+    slow = correlated_error(series)
+    # an AR(1) series with coefficient 0.9 has g = (1 + 0.9) / (1 - 0.9) = 19
+    assert 12 < slow["statistical_inefficiency"] < 30
+    assert slow["effective_samples"] == pytest.approx(4000 / slow["statistical_inefficiency"])
+    assert correlated_error([1.0, 1.0, 1.0, 1.0])["status"] == "not_estimated"
+    assert correlated_error([1.0, 2.0, 3.0])["status"] == "not_estimated"
+    # a steady drift leaves only a few effective samples
+    assert correlated_error(np.arange(100.0))["effective_samples"] < 5
+
+
+MM_COMPONENTS = """All units are reported in kcal/mole.
+POISSON BOLTZMANN:
+Differences (Complex - Receptor - Ligand):
+Energy Component            Average              Std. Dev.   Std. Err. of Mean
+-------------------------------------------------------------------------------
+VDWAALS                    -15.2832                1.0440              0.2334
+EEL                        -11.9241                1.3279              0.2969
+EPB                         28.4056                5.8341              1.3046
+ENPOLAR                    -11.2828                0.0826              0.0185
+EDISPER                     16.8418                0.4245              0.0949
+
+DELTA G gas                -27.2073                1.4034              0.3138
+DELTA G solv                33.9646                5.7515              1.2861
+
+DELTA TOTAL                  6.7573                6.1355              1.3719
+
+
+-------------------------------------------------------------------------------
+"""
+
+MM_DECOMP = """| Run on a test date
+idecomp = 2: Per-residue decomp adding 1-4 interactions to EEL and VDW.
+Energy Decomposition Analysis (All units kcal/mol): Poisson Boltzmann solvent
+DELTAS:
+Total Energy Decomposition:
+Residue,Location,Internal,,,van der Waals,,,Electrostatic,,,Polar Solvation,,,Non-Polar Solv.,,,TOTAL,,
+,,Avg.,Std. Dev.,Std. Err. of Mean,Avg.,Std. Dev.,Std. Err. of Mean,Avg.,Std. Dev.,Std. Err. of Mean,Avg.,Std. Dev.,Std. Err. of Mean,Avg.,Std. Dev.,Std. Err. of Mean
+ALA   1,R ALA   1,0.0,0.0,0.0,-0.5,0.1,0.02,-1.5,0.2,0.04,1.0,0.3,0.06,0.0,0.0,0.0,-1.0,0.4,0.08
+LIG   5,L LIG   1,0.0,0.0,0.0,-2.0,0.1,0.02,-3.0,0.2,0.04,1.0,0.3,0.06,0.0,0.0,0.0,-4.0,0.4,0.08
+
+Sidechain Energy Decomposition:
+Residue,Location,Internal,,,van der Waals,,,Electrostatic,,,Polar Solvation,,,Non-Polar Solv.,,,TOTAL,,
+"""
+
+
+def test_mmpbsa_components_and_per_residue_decomposition(tmp_path):
+    from mdflow.analysis import parse_mmpbsa_decomp
+
+    summary = tmp_path / "RESULTS.dat"
+    summary.write_text(MM_COMPONENTS)
+    parsed = parse_mmpbsa(summary, "pb")
+    assert [item["name"] for item in parsed["components"]] == [
+        "VDWAALS", "EEL", "EPB", "ENPOLAR", "EDISPER", "DELTA G gas", "DELTA G solv", "DELTA TOTAL"]
+    assert parsed["components"][0] == {"name": "VDWAALS", "mean": -15.2832, "reported_std_dev": 1.044,
+                                       "reported_std_error": 0.2334}
+    assert parsed["components"][-1]["mean"] == parsed["delta_total_mean"] == 6.7573
+    decomp = tmp_path / "DECOMP.dat"
+    decomp.write_text(MM_DECOMP)
+    table = parse_mmpbsa_decomp(decomp, "pb")
+    assert table["units"] == "kcal/mol"
+    assert [(row["resname"], row["residue"], row["partner"]) for row in table["residues"]] == [
+        ("ALA", 1, "receptor"), ("LIG", 5, "ligand")]
+    assert table["residues"][1]["van_der_waals"] == {"mean": -2.0, "reported_std_dev": 0.1,
+                                                     "reported_std_error": 0.02}
+    assert table["residues"][1]["total"]["mean"] == -4.0
+    with pytest.raises(AnalysisError, match="Generalized Born"):
+        parse_mmpbsa_decomp(decomp, "gb")
+    for text, message in [(MM_DECOMP.replace("DELTAS:", "COMPLEX:"), "DELTAS"),
+                          (MM_DECOMP.replace("van der Waals", "vdW"), "standard columns"),
+                          (MM_DECOMP.replace("-4.0,0.4,0.08", "nan,0.4,0.08"), "Nonfinite"),
+                          (MM_DECOMP.replace("L LIG   1", "X LIG   1"), "Malformed")]:
+        decomp.write_text(text)
+        with pytest.raises(AnalysisError, match=message):
+            parse_mmpbsa_decomp(decomp, "pb")
+
+
+MDOUT = """
+ NSTEP =     5000   TIME(PS) =      10.000  TEMP(K) =   301.50  PRESS =     0.0
+ Etot   =    -55000.5000  EKtot   =     13500.0000  EPtot      =    -68500.5000
+ EKCMT  =         0.0000  VIRIAL  =         0.0000  VOLUME     =    229000.0000
+                                                    Density    =         1.0100
+ ------------------------------------------------------------------------------
+
+ NSTEP =    10000   TIME(PS) =      20.000  TEMP(K) =   299.50  PRESS =     0.0
+ Etot   =    -55010.5000  EKtot   =     13490.0000  EPtot      =    -68501.5000
+ EKCMT  =         0.0000  VIRIAL  =         0.0000  VOLUME     =    229100.0000
+                                                    Density    =         1.0090
+ ------------------------------------------------------------------------------
+
+      A V E R A G E S   O V E R       2 S T E P S
+
+ NSTEP =    10000   TIME(PS) =      20.000  TEMP(K) =   300.50  PRESS =     0.0
+ Etot   =    -55005.5000  EKtot   =     13495.0000  EPtot      =    -68501.0000
+"""
+
+
+def test_energy_records_stop_before_the_averages(tmp_path):
+    from mdflow.analysis import parse_energy_records
+
+    first, second = tmp_path / "md1.out", tmp_path / "md2.out"
+    first.write_text(MDOUT)
+    second.write_text(MDOUT.replace("10.000", "30.000").replace("20.000", "40.000"))
+    records = parse_energy_records([first, second])
+    np.testing.assert_array_equal(records["time_ps"], [10, 20, 30, 40])
+    np.testing.assert_array_equal(records["temperature_K"], [301.5, 299.5, 301.5, 299.5])
+    assert records["potential_energy_kcal_mol"][1] == -68501.5
+    assert records["total_energy_kcal_mol"][0] == -55000.5
+    assert records["density_g_cm3"][0] == 1.01 and records["volume_A3"][1] == 229100.0
+    with pytest.raises(AnalysisError, match="non-increasing"):
+        parse_energy_records([first, first])
+    second.write_text(MDOUT.replace("301.50", "******"))
+    with pytest.raises(AnalysisError, match="Unreadable"):
+        parse_energy_records([second])
+    second.write_text("no records")
+    with pytest.raises(AnalysisError, match="No MD energy records"):
+        parse_energy_records([second])
+
+
+def test_measure_outputs_are_read_back(tmp_path):
+    from mdflow.measures import collect_measures
+
+    (tmp_path / "hbond_0.dat").write_text(
+        "#Acceptor                DonorH           Donor   Frames         Frac      AvgDist       AvgAng\n"
+        "ASP_124@O             PHE_128@H       PHE_128@N        3       0.7500       3.0240     154.1318\n"
+        "ASP_124@OD1           TRP_125@H       TRP_125@N        4       1.0000       2.9040     160.5994\n")
+    (tmp_path / "hbond_0_bridge.dat").write_text(
+        "#Bridging Solute Residues:\n"
+        "Bridge Res 1:MET  2:ILE , 4 frames.\n"
+        "Bridge Res 124:ASP  289:HIP , 2 frames.\n")
+    (tmp_path / "ss_total.dat").write_text(
+        "#Frame   Ss[Extended] Ss[Bridge] Ss[3-10] Ss[Alpha]   Ss[Pi] Ss[Turn] Ss[Bend]\n"
+        "       1        0.500      0.000    0.000     0.500    0.000    0.000    0.000\n"
+        "       2        0.000      0.000    0.500     0.500    0.000    0.000    0.000\n"
+        "       3        0.500      0.000    0.000     0.500    0.000    0.000    0.000\n"
+        "       4        0.500      0.000    0.000     0.500    0.000    0.000    0.000\n")
+    (tmp_path / "ss_sum.dat").write_text(
+        "#Residue     Extended       Bridge         3-10        Alpha           Pi         Turn         Bend\n"
+        "     124       0.7500       0.0000       0.2500       0.0000       0.0000       0.0000       0.0000\n"
+        "     289       0.0000       0.0000       0.0000       1.0000       0.0000       0.0000       0.0000\n")
+    plan = {"hbonds": [{"id": "asp", "donor_mask": ":1-310&@/N,O", "acceptor_mask": ":124&@/O", "distance": 3.5,
+                        "angle": 135, "bridging_water_mask": ":WAT", "donor_residues": [1, 2, 125, 128, 289],
+                        "acceptor_residues": [124]}],
+            "water_sites": [], "radius_of_gyration": [], "sasa": [], "contacts": [],
+            "secondary_structure": {"mask": ":124,289", "atom_indices": [], "residues": [124, 289]},
+            "correlation": None}
+    summary, series = collect_measures(plan, tmp_path, 4)
+    pairs = summary["hbonds"]["asp"]["pairs"]
+    assert [(pair["donor"], pair["frames"], pair["fraction"]) for pair in pairs] == [
+        ("TRP_125@N", 4, 1.0), ("PHE_128@N", 3, 0.75)]
+    # only a bridge that joins a donor-mask residue to an acceptor-mask residue is kept
+    assert summary["hbonds"]["asp"]["water_bridges"] == [
+        {"residues": ["ASP_124", "HIP_289"], "frames": 2, "fraction": 0.5}]
+    assert summary["secondary_structure"]["classes"][:4] == ["Extended", "Bridge", "3-10", "Alpha"]
+    assert summary["secondary_structure"]["residues"][0]["Extended"] == 0.75
+    np.testing.assert_array_equal(series["secondary_structure.Alpha"]["values"], [0.5, 0.5, 0.5, 0.5])
+    np.testing.assert_array_equal(series["secondary_structure.3-10"]["values"], [0, 0.5, 0, 0])
+    (tmp_path / "hbond_0.dat").write_text("#Acceptor DonorH Donor Frames Frac AvgDist AvgAng\n"
+                                          "A@O B@H B@N 5 1.25 3.0 150.0\n")
+    with pytest.raises(AnalysisError, match="outside the analyzed frames"):
+        collect_measures(plan, tmp_path, 4)
+
+
+def _extended(tmp_path):
+    """The synthetic system with every optional observable and measurement that it supports."""
+    path, config = _synthetic(tmp_path)
+    second = json.loads(json.dumps(config["replicas"][0]))
+    second["id"] = "r2"
+    second["trajectories"][0]["path"] = "rep2.nc"
+    config["replicas"].append(second)
+    config["nac"]["criteria"][1]["value"] = 179
+    config["observables"] += [
+        {"id": "torsion", "kind": "dihedral", "atoms": ["@2", "@1", "@4", "@3"]},
+        {"id": "mass_centre", "kind": "distance", "center": "mass", "atoms": ["@1", "@6-7"]},
+        {"id": "geometric_centre", "kind": "distance", "center": "geometry", "atoms": ["@1", "@6-7"]},
+        {"id": "closest", "kind": "min_distance", "pairs": [["@2", "@5"], ["@7", "@6"]]}]
+    config["hbonds"] = [{"id": "water", "donor_mask": "@7", "acceptor_mask": "@6", "distance": 1.5, "angle": 0}]
+    config["water_sites"] = [{"id": "ligand", "site_mask": "@6", "water_mask": ":WAT",
+                              "first_shell": 1.5, "second_shell": 2.5}]
+    config["radius_of_gyration"] = [{"id": "protein", "mask": "@1-4"}]
+    config["sasa"] = [{"id": "ligand", "mask": "@5-6", "solute_mask": "@1-6"}]
+    config["contacts"] = [{"id": "ligand_water", "mask_a": "@5-6", "mask_b": "@7", "cutoff": 2.5}]
+    config["correlation"] = {"mask": "@5-6"}
+    for replica in config["replicas"]:
+        name = tmp_path / f"{replica['id']}.out"
+        name.write_text(MDOUT)
+        replica["energy_outputs"] = [name.name]
+    config["energy_block_size_records"] = 1
+    path.write_text(yaml.safe_dump(config))
+    return path, config
+
+
+def test_real_extended_observables_measures_and_replica_statistics(tmp_path):
+    pytest.importorskip("matplotlib")
+    path, config = _extended(tmp_path)
+    out = tmp_path / "analysis"
+    result = run_analysis(path, out)
+    first, second = result["replicas"]
+    frames = json.loads((out / "frames.json").read_text())[:4]
+
+    def values(name):
+        return [frame["observables"][name] for frame in frames]
+
+    # dihedral of four fixed atoms: 90 degrees in every frame
+    np.testing.assert_allclose(np.abs(values("torsion")), 90, atol=1e-4)
+    assert first["observables"]["torsion"]["circular"] is True
+    assert first["observables"]["torsion"]["mean_resultant_length"] == pytest.approx(1)
+    # atom 6 (carbon, 12.01) moves from x = 6 to 9 and atom 7 (oxygen, 16.0) stays at x = 8; atom 1 is at x = 1
+    offsets = np.arange(4)
+    np.testing.assert_allclose(values("mass_centre"), (12.01 * (6 + offsets) + 16.0 * 8) / 28.01 - 1, atol=1e-4)
+    np.testing.assert_allclose(values("geometric_centre"), (14 + offsets) / 2 - 1, atol=1e-4)
+    np.testing.assert_allclose(values("closest"), [2, 1, 0, 1], atol=1e-4)
+    assert [pair["frames"] for pair in first["observables"]["closest"]["closest_pair_frames"]] == [1, 3]
+
+    def measure(name):
+        return [frame["measures"][name] for frame in frames]
+
+    # the water oxygen is 2, 1, 0 and 1 A from atom 6
+    assert measure("water_sites.ligand.first_shell") == [0, 1, 1, 1]
+    assert measure("water_sites.ligand.second_shell") == [1, 0, 0, 0]
+    np.testing.assert_allclose(measure("radius_of_gyration.protein"), 1.5, atol=1e-4)
+    assert measure("contacts.ligand_water.native") == [1, 1, 1, 1]
+    assert measure("contacts.ligand_water.total") == [1, 2, 2, 2]
+    assert all(np.isfinite(measure("sasa.ligand")))
+    assert first["sasa"]["default_parameters_used_for_atom_types"] == ["T6"]
+    pairs = first["hbonds"]["water"]["pairs"]
+    assert [(pair["donor"], pair["frames"], pair["fraction"]) for pair in pairs] == [("WAT_6@O", 3, 0.75)] * 2
+    assert second["hbonds"]["water"]["pairs"] == []  # farther than the cutoff in every frame
+    assert first["correlation"]["shape"] == [2, 2] and first["correlation"]["min_off_diagonal"] == pytest.approx(1)
+    assert first["rmsf_by_residue"] == [{"residue": 5, "resname": "LIG", "rmsf_A": pytest.approx(np.sqrt(1.25), abs=1e-4)}]
+    assert result["pca"]["explained_fraction"] == [1.0]
+    # energy records at 10 and 20 ps lie inside the analyzed 0-30 ps window
+    thermo = first["thermo"]
+    assert thermo["records"] == 2 and thermo["quantities"]["temperature_K"]["mean"] == 300.5
+    assert (out / thermo["file"]).read_text().splitlines()[0].startswith("time_ps,temperature_K")
+    assert set(first["correlated_error"]) >= {"protein_rmsd_A", "observables.torsion", "nac",
+                                             "measures.radius_of_gyration.protein", "thermo.temperature_K"}
+    assert first["correlated_error"]["substrate_rmsd_A"]["status"] == "estimated"
+
+    across = result["across_replicas"]
+    assert across["replicas"] == ["r1", "r2"]
+    substrate = across["quantities"]["substrate_rmsd_A"]
+    assert substrate["values"] == {"r1": pytest.approx(1.5, abs=1e-4), "r2": pytest.approx(5.5, abs=1e-4)}
+    assert (substrate["n"], substrate["mean"]) == (2, pytest.approx(3.5, abs=1e-4))
+    assert substrate["std_dev"] == pytest.approx(np.sqrt(8), abs=1e-4)
+    assert substrate["std_error"] == pytest.approx(2, abs=1e-4)
+    assert across["quantities"]["observables.torsion"]["circular"] is True
+    assert across["quantities"]["nac.fraction"]["values"] == {"r1": 0.5, "r2": 0.0}
+    assert across["quantities"]["thermo.density_g_cm3"]["mean"] == pytest.approx(1.0095)
+    bond = across["hbonds"]["water"][0]
+    assert bond["values"] == {"r1": 0.75, "r2": 0.0} and bond["mean"] == 0.375
+    assert {"r1.out"} <= {Path(item["path"]).name for item in thermo["sources"]}
+    assert {"replica_001/thermo.csv", "replica_002/correlation.dat"} <= set(result["artifact_sha256"])
+    header = (out / "frames.csv").read_text().splitlines()[0]
+    assert "water_sites.ligand.first_shell" in header and "radius_of_gyration.protein" in header
+
+    report = write_report(out, tmp_path / "report.html")
+    html, markdown = Path(report["html"]).read_text(), Path(report["markdown"]).read_text()
+    for title in ["Averages across replicas", "Hydrogen bonds: water", "Optional measurements",
+                  "Within-replica standard errors", "Residue fluctuations after fitting",
+                  "Thermodynamic records of the analyzed window", "Correlated motion of the selected atoms",
+                  "Water near the site: ligand", "Contacts: ligand_water"]:
+        assert title in html and title in markdown
+    assert "| substrate_rmsd_A | Å | 2 | 3.5 |" in markdown
+    for name in ["thermo.png", "correlation.png", "measure_0.png", "observable_2.png"]:
+        assert Path(report["assets"], name).is_file()
+
+
+def test_report_of_an_analysis_without_the_optional_results(real_analysis):
+    pytest.importorskip("matplotlib")
+    tmp_path, _, _, out, result = real_analysis
+    for key in ("across_replicas", "measures"):
+        result.pop(key)
+    result["pca"].pop("explained_fraction")
+    for replica in result["replicas"]:
+        for key in ("rmsf_by_residue", "correlated_error"):
+            replica.pop(key)
+    (out / "result.json").write_text(json.dumps(result))
+    report = write_report(out, tmp_path / "earlier.html")
+    assert "Atomic fluctuations after fitting" in Path(report["markdown"]).read_text()
+    assert "Averages across replicas" not in Path(report["html"]).read_text()
+
+
+@pytest.mark.parametrize("change,message", [
+    ("center", "mass or geometry"), ("overlap", "atom groups overlap"), ("one_pair", "at least two"),
+    ("dihedral_atoms", "four dihedral"), ("hbond_key", "unknown"), ("hbond_angle", "below 180"),
+    ("shells", "exceed first_shell"), ("contacts", "two masks overlap"), ("sasa", "inside solute_mask"),
+    ("correlation", "at least two atoms"), ("energy_block", "energy_block_size_records"),
+    ("energy_window", "analyzed time window"), ("still_atom", "does not move")])
+def test_real_invalid_optional_sections_fail_explicitly(tmp_path, change, message):
+    path, config = _extended(tmp_path)
+    if change == "center":
+        config["observables"][3]["center"] = "centroid"
+    elif change == "overlap":
+        config["observables"][3]["atoms"] = ["@6", "@6-7"]
+    elif change == "one_pair":
+        config["observables"][5]["pairs"] = [["@2", "@5"]]
+    elif change == "dihedral_atoms":
+        config["observables"][2]["atoms"] = ["@2", "@1", "@4"]
+    elif change == "hbond_key":
+        config["hbonds"][0]["cutoff"] = 3.0
+    elif change == "hbond_angle":
+        config["hbonds"][0]["angle"] = 180
+    elif change == "shells":
+        config["water_sites"][0]["second_shell"] = 1.5
+    elif change == "contacts":
+        config["contacts"][0]["mask_b"] = "@6-7"
+    elif change == "sasa":
+        config["sasa"][0]["solute_mask"] = "@1-5"
+    elif change == "correlation":
+        config["correlation"]["mask"] = "@5"
+    elif change == "energy_block":
+        config.pop("energy_block_size_records")
+    elif change == "energy_window":
+        (tmp_path / "r1.out").write_text(MDOUT.replace("10.000", "110.000").replace("20.000", "120.000"))
+    else:
+        config["correlation"]["mask"] = "@1-6"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(AnalysisError, match=message):
+        run_analysis(path, tmp_path / "bad")
+    assert json.loads((tmp_path / "bad" / "status.json").read_text())["status"] == "failed"

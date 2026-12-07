@@ -415,7 +415,7 @@ For Codex, copy both bundles into `~/.agents/skills/` or import the repository's
 | `run_mmpbsa.md` | GB or PB / decomp / strip masks |
 | `pitfalls.md` | symptom → cause → fix for builds, restraints, audits, cpptraj analysis |
 | `mcp_usage.md` | MCP server install + tool list |
-| `analysis.md` | RMSD/RMSF/PCA/NAC, native-frame sampling, provenance, and reports |
+| `analysis.md` | RMSD/RMSF/PCA/NAC, optional measurements, error estimates, native-frame sampling, provenance, and reports |
 | `methods_and_defaults.md` | primary references for the models, default values and their rationale |
 | `assets/report-template.md` | editable writing template for methods, results, interpretation, and limits |
 | `assets/report-template.html` | standalone report template with the same layout, typography, tables, and light/dark colors as the generated report |
@@ -427,6 +427,14 @@ from the actual topology and trajectories. The frame windows and atom selections
 are explicit; there are no universal NAC thresholds. Fit before RMSF and use
 one common PCA basis for replica comparisons. Measure substrate pose after the
 protein fit, and count natural NAC occurrence only in unrestrained production.
+
+`analysis.yaml` can also request dihedral angles, distances between group
+centres, the shortest of several distances, hydrogen-bond occupancies with water
+bridges, water counts around a site, radius of gyration, surface area, contacts,
+secondary structure, displacement correlations, and the temperature, density and
+energy series of the MD outputs. Averages come with a standard error within each
+replica that accounts for correlated frames, and with the mean and standard error
+across replicas.
 
 ```bash
 mdflow analyze -a analysis.yaml -o analysis
@@ -440,7 +448,8 @@ Reporting requires the optional `report` extra. Output paths must not already
 exist, to protect existing results. The report shares data with editable Markdown, records failed
 or excluded inputs, and preserves source information for each sampled frame.
 MM/PBSA is executed separately by `mdflow mmpbsa`; analysis can incorporate its
-existing outputs with explicit method, partition, and entropy information.
+existing outputs, including the energy terms and the per-residue decomposition,
+with explicit method, partition, and entropy information.
 
 ## non-standard parameters
 

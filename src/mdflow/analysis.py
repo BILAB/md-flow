@@ -3,6 +3,10 @@
 Coordinates are imaged and fitted by cpptraj. PCA is an unweighted NumPy SVD
 of one pooled, fitted atom set; its mean and basis are shared by all replicas.
 All atom and native-frame indices in manifests are one-based.
+
+Per replica, every framewise series gets descriptive blocks and a standard
+error corrected for the correlation between frames. Across replicas, each
+replica contributes one mean; frames are never pooled into an error bar.
 """
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from contextlib import contextmanager
 import csv
 import hashlib
 import json
+import math
 import operator
 import os
 from pathlib import Path
@@ -267,19 +272,214 @@ def evaluate_nac(observations: dict[str, np.ndarray], definition: dict) -> np.nd
     return np.logical_or.reduce(list(evaluate_nac_channels(observations, definition).values()))
 
 
-def block_summary(values, size: int) -> dict:
-    """Descriptive contiguous blocks; incomplete final block is explicit, never a CI."""
+def circular_mean(values) -> tuple[float, float]:
+    """Mean direction in degrees, in (-180, 180], and mean resultant length (0 to 1)."""
+    radians = np.deg2rad(np.asarray(values, dtype=float))
+    sine, cosine = float(np.sin(radians).mean()), float(np.cos(radians).mean())
+    return math.degrees(math.atan2(sine, cosine)), math.hypot(sine, cosine)
+
+
+def block_summary(values, size: int, *, periodic: bool = False) -> dict:
+    """Descriptive contiguous blocks; incomplete final block is explicit, never a CI.
+
+    ``periodic`` marks angles in degrees that wrap at +/-180 (dihedrals): every
+    mean is then a circular mean, and the mean resultant length is reported.
+    """
     _integer(size, "block_size_frames")
     values = np.asarray(values, dtype=float)
     if values.ndim != 1 or values.size == 0 or not np.isfinite(values).all():
         raise AnalysisError("Block summaries require a nonempty finite vector")
+    mean = (lambda part: circular_mean(part)[0]) if periodic else (lambda part: float(part.mean()))
     blocks = [{"start_index": start + 1, "end_index": min(start + size, len(values)),
                "frames": len(values[start:start + size]),
-               "mean": float(values[start:start + size].mean()),
+               "mean": mean(values[start:start + size]),
                "complete": start + size <= len(values)} for start in range(0, len(values), size)]
-    return {"frames": len(values), "mean": float(values.mean()), "min": float(values.min()),
-            "max": float(values.max()), "block_size_frames": size, "blocks": blocks,
-            "uncertainty": "Not estimated; frames and block means may be correlated."}
+    summary = {"frames": len(values), "mean": mean(values), "min": float(values.min()),
+               "max": float(values.max()), "block_size_frames": size, "blocks": blocks,
+               "uncertainty": "Not estimated; frames and block means may be correlated."}
+    if periodic:
+        summary["circular"] = True
+        summary["mean_resultant_length"] = circular_mean(values)[1]
+    return summary
+
+
+def correlated_error(values, *, periodic: bool = False) -> dict:
+    """Standard error of a time average, corrected for the correlation between frames.
+
+    The statistical inefficiency is g = 1 + 2 sum_t (1 - t/N) C(t), where C is the
+    normalised autocorrelation and the sum stops at its first non-positive value
+    (Chodera et al., J. Chem. Theory Comput. 2007, 3, 26). N/g frames count as
+    independent. The estimate assumes a stationary series much longer than its
+    correlation time; it is not a convergence test. ``periodic`` angles in degrees
+    are first expressed as deviations from their circular mean.
+    """
+    values = np.asarray(values, dtype=float)
+    if values.ndim != 1 or not np.isfinite(values).all():
+        raise AnalysisError("A correlated error requires a finite vector")
+    if periodic and values.size:
+        values = (values - circular_mean(values)[0] + 180.0) % 360.0 - 180.0
+    count = len(values)
+    deviation = values - values.mean() if count else values
+    variance = float(deviation @ deviation) / count if count else 0.0
+    if count < 4 or variance <= 0:
+        return {"status": "not_estimated", "frames": count,
+                "reason": "Fewer than four frames or a constant series"}
+    inefficiency = 1.0
+    for lag in range(1, count):
+        correlation = float(deviation[:-lag] @ deviation[lag:]) / ((count - lag) * variance)
+        if correlation <= 0:
+            break
+        inefficiency += 2.0 * correlation * (1.0 - lag / count)
+    return {"status": "estimated", "frames": count, "statistical_inefficiency": inefficiency,
+            "effective_samples": count / inefficiency,
+            "std_error": float(values.std(ddof=1)) * math.sqrt(inefficiency / count)}
+
+
+def replica_statistics(values: dict[str, float], *, periodic: bool = False) -> dict:
+    """Mean, sample SD and standard error over replicas; each replica is one sample."""
+    data = np.array([_number(value, "replica value") for value in values.values()], dtype=float)
+    if data.size == 0:
+        raise AnalysisError("Replica statistics require at least one replica")
+    if periodic:
+        mean = circular_mean(data)[0]
+        deviation = (data - mean + 180.0) % 360.0 - 180.0
+    else:
+        mean = float(data.mean())
+        deviation = data - mean
+    result = {"n": int(data.size), "mean": mean, "std_dev": None, "std_error": None,
+              "values": {name: float(value) for name, value in values.items()}}
+    if data.size >= 2:
+        result["std_dev"] = float(math.sqrt(float(deviation @ deviation) / (data.size - 1)))
+        result["std_error"] = result["std_dev"] / math.sqrt(data.size)
+    if periodic:
+        result["circular"] = True
+    return result
+
+
+OBSERVABLE_ATOMS = {"distance": 2, "angle": 3, "dihedral": 4}
+OBSERVABLE_UNITS = {"distance": "Å", "min_distance": "Å", "angle": "degrees", "dihedral": "degrees"}
+
+
+def plan_observables(definitions, top) -> list[dict]:
+    """Validate the named geometry observables against the topology.
+
+    ``distance``, ``angle`` and ``dihedral`` take two, three and four single-atom
+    masks. A ``distance`` with ``center: mass`` or ``center: geometry`` joins the
+    centres of two atom groups. ``min_distance`` takes ``pairs`` of single-atom
+    masks and reports the shortest pair distance in every frame.
+    """
+    if not isinstance(definitions, list):
+        raise AnalysisError("observables must be a list")
+    ids = set()
+    for observation in definitions:
+        if not isinstance(observation, dict):
+            raise AnalysisError("Each observable must be a mapping")
+        name, kind = observation.get("id"), observation.get("kind")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name) or name in ids:
+            raise AnalysisError("Observable IDs must be unique simple names")
+        ids.add(name)
+        if kind == "min_distance":
+            pairs = observation.get("pairs")
+            if (not isinstance(pairs, list) or len(pairs) < 2
+                    or any(not isinstance(pair, list) or len(pair) != 2 for pair in pairs)):
+                raise AnalysisError(f"Observable {name} needs pairs: at least two [mask, mask] entries")
+            for pair in pairs:
+                matches = [atom_indices(top, mask) for mask in pair]
+                if any(len(match) != 1 for match in matches) or matches[0] == matches[1]:
+                    raise AnalysisError(f"Observable {name} pair masks must each select one distinct atom")
+            continue
+        count, atoms = OBSERVABLE_ATOMS.get(kind), observation.get("atoms")
+        if count is None or not isinstance(atoms, list) or len(atoms) != count:
+            raise AnalysisError(f"Observable {name} must have two distance, three angle or four dihedral "
+                                "atoms, or min_distance pairs")
+        matches = [atom_indices(top, mask) for mask in atoms]
+        center = observation.get("center")
+        if center is not None:
+            if kind != "distance" or center not in {"mass", "geometry"}:
+                raise AnalysisError(f"Observable {name}: center applies to a distance and is mass or geometry")
+            if set(matches[0]) & set(matches[1]):
+                raise AnalysisError(f"Observable {name}: the two atom groups overlap")
+        elif any(len(match) != 1 for match in matches) or len({match[0] for match in matches}) != count:
+            raise AnalysisError(f"Observable {name} masks must each select one distinct atom"
+                                + ("; set center: mass or geometry for a distance between atom groups"
+                                   if kind == "distance" else ""))
+    return definitions
+
+
+def observable_commands(definitions: list[dict]) -> list[str]:
+    """cpptraj actions for the observables, on imaged frames (distances are not re-imaged)."""
+    commands = []
+    for i, obs in enumerate(definitions):
+        if obs["kind"] == "min_distance":
+            commands += [f"distance Obs{i}p{j} {pair[0]} {pair[1]} noimage out obs_{i}_{j}.dat prec 24.16"
+                         for j, pair in enumerate(obs["pairs"])]
+            continue
+        options = ""
+        if obs["kind"] == "distance":
+            options = "geom noimage " if obs.get("center") == "geometry" else "noimage "
+        commands.append(f"{obs['kind']} Obs{i} {' '.join(obs['atoms'])} {options}out obs_{i}.dat prec 24.16")
+    return commands
+
+
+def read_observables(definitions: list[dict], directory: Path, frames: int, block_size: int) -> tuple[dict, dict]:
+    """Framewise values and block summaries of the observables of one replica."""
+    values, summaries = {}, {}
+    for i, obs in enumerate(definitions):
+        if obs["kind"] == "min_distance":
+            table = np.column_stack([_table(directory / f"obs_{i}_{j}.dat", frames, 2)[:, 1]
+                                     for j in range(len(obs["pairs"]))])
+            values[obs["id"]] = table.min(axis=1)
+            summaries[obs["id"]] = block_summary(values[obs["id"]], block_size)
+            closest = np.bincount(table.argmin(axis=1), minlength=table.shape[1])
+            summaries[obs["id"]]["closest_pair_frames"] = [
+                {"pair": pair, "frames": int(count)} for pair, count in zip(obs["pairs"], closest)]
+            continue
+        values[obs["id"]] = _table(directory / f"obs_{i}.dat", frames, 2)[:, 1]
+        summaries[obs["id"]] = block_summary(values[obs["id"]], block_size,
+                                             periodic=obs["kind"] == "dihedral")
+    return values, summaries
+
+
+THERMO_FIELDS = (("temperature_K", r"TEMP\(K\)"), ("total_energy_kcal_mol", "Etot"),
+                 ("potential_energy_kcal_mol", "EPtot"), ("volume_A3", "VOLUME"),
+                 ("density_g_cm3", "Density"))
+
+
+def parse_energy_records(paths: list[Path]) -> dict[str, np.ndarray]:
+    """Instantaneous energy records of AMBER-format MD outputs, in the order given.
+
+    Reads ``NSTEP = ... TIME(PS) = ...`` records up to the averages section of
+    each file. Volume and density are present only for constant-pressure runs.
+    """
+    rows = []
+    for path in paths:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        end = text.find("A V E R A G E S")
+        records = re.split(r"^\s*NSTEP\s*=", text[:end] if end >= 0 else text, flags=re.M)[1:]
+        for record in records:
+            time = re.search(r"TIME\(PS\)\s*=\s*(\S+)", record)
+            if time is None:
+                continue
+            row = {"time_ps": time.group(1)}
+            for key, label in THERMO_FIELDS:
+                match = re.search(rf"(?<![A-Za-z0-9]){label}\s*=\s*(\S+)", record)
+                if match is not None:
+                    row[key] = match.group(1)
+            try:
+                rows.append({key: float(value) for key, value in row.items()})
+            except ValueError as exc:
+                raise AnalysisError(f"Unreadable energy record in {path}: {row}") from exc
+    if not rows:
+        raise AnalysisError("No MD energy records found in energy_outputs")
+    keys = list(rows[0])
+    if any(list(row) != keys for row in rows) or "temperature_K" not in keys:
+        raise AnalysisError("Energy records do not all report the same quantities")
+    table = {key: np.array([row[key] for row in rows]) for key in keys}
+    if not all(np.isfinite(column).all() for column in table.values()):
+        raise AnalysisError("Nonfinite MD energy record")
+    if np.any(np.diff(table["time_ps"]) <= 0):
+        raise AnalysisError("Energy records have repeated or non-increasing times; list each output once, in order")
+    return table
 
 
 def common_pca(coordinates: np.ndarray, components: int) -> tuple[dict, np.ndarray]:
@@ -341,9 +541,89 @@ def parse_mmpbsa(path: Path, method: str) -> dict:
         raise AnalysisError("Invalid MM/PBSA DELTA TOTAL numbers") from exc
     if len(numbers) not in (2, 3) or not np.isfinite(numbers).all() or any(v < 0 for v in numbers[1:]):
         raise AnalysisError("Invalid MM/PBSA binding values/deviations")
+    difference = re.split(r"Differences\s*\(\s*Complex\s*-\s*Receptor\s*-\s*Ligand\s*\)\s*:?",
+                          section, flags=re.I)[1]
+    components = []
+    for line in difference.splitlines():
+        row = re.fullmatch(r"\s*(\S.*?)\s+(-?\d[\d.]*(?:[EeDd][-+]?\d+)?)\s+(\d[\d.]*(?:[EeDd][-+]?\d+)?)"
+                           r"(?:\s+(\d[\d.]*(?:[EeDd][-+]?\d+)?))?\s*", line)
+        if row is None:
+            if components and not line.strip("- \t"):
+                continue
+            if components:
+                break
+            continue
+        mean, deviation, error = (None if token is None else float(token.replace("D", "E").replace("d", "e"))
+                                  for token in row.groups()[1:])
+        components.append({"name": " ".join(row.group(1).split()), "mean": mean,
+                           "reported_std_dev": deviation, "reported_std_error": error})
     return {"status": "parsed", "method": method, "units": unit.group(),
             "delta_total_mean": numbers[0], "reported_std_dev": numbers[1],
             "reported_std_error": numbers[2] if len(numbers) == 3 else None,
+            "components": components,
+            "error_interpretation": "Reported by MMPBSA.py; not corrected for frame correlation.",
+            "result_sha256": file_hash(path)}
+
+
+DECOMP_TERMS = ("internal", "van_der_waals", "electrostatic", "polar_solvation",
+                "nonpolar_solvation", "total")
+
+
+def parse_mmpbsa_decomp(path: Path, method: str) -> dict:
+    """Parse the per-residue binding differences (DELTAS) of an MMPBSA.py decomposition.
+
+    Reads the comma-separated ``Total Energy Decomposition`` table of the requested
+    solvent model. Pairwise decompositions and side-chain/backbone tables are not read.
+    """
+    if method not in {"pb", "gb"}:
+        raise AnalysisError("MM/PBSA method must be pb or gb")
+    lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    model = "Poisson Boltzmann" if method == "pb" else "Generalized Born"
+    starts = [i for i, line in enumerate(lines)
+              if line.startswith("Energy Decomposition Analysis") and model.lower() in line.lower()]
+    if len(starts) != 1:
+        raise AnalysisError(f"MM/PBSA decomposition needs exactly one {model} analysis")
+    unit = re.search(r"All units (kcal/(?:mole|mol)|kJ/(?:mole|mol))", lines[starts[0]], re.I)
+    if not unit:
+        raise AnalysisError("MM/PBSA decomposition has no recognized energy units")
+    end = next((i for i in range(starts[0] + 1, len(lines))
+                if lines[i].startswith("Energy Decomposition Analysis")), len(lines))
+    block = lines[starts[0]:end]
+    try:
+        deltas = next(i for i, line in enumerate(block) if line.strip() == "DELTAS:")
+        table = next(i for i in range(deltas, len(block)) if block[i].strip() == "Total Energy Decomposition:")
+    except StopIteration as exc:
+        raise AnalysisError("MM/PBSA decomposition has no DELTAS total table") from exc
+    header = [cell.strip() for cell in block[table + 1].split(",")]
+    expected = ["Residue", "Location", "Internal", "", "", "van der Waals", "", "", "Electrostatic", "", "",
+                "Polar Solvation", "", "", "Non-Polar Solv.", "", "", "TOTAL", "", ""]
+    if header != expected:
+        raise AnalysisError("MM/PBSA decomposition is not a per-residue table with the standard columns")
+    residues = []
+    for line in block[table + 3:]:
+        if not line.strip():
+            break
+        cells = [cell.strip() for cell in line.split(",")]
+        label = re.fullmatch(r"(\S+)\s+(\d+)", cells[0]) if len(cells) == 20 else None
+        location = re.match(r"([RL])\s", cells[1]) if label else None
+        if label is None or location is None:
+            raise AnalysisError(f"Malformed MM/PBSA decomposition row: {line[:40]!r}")
+        try:
+            numbers = [float(cell) for cell in cells[2:]]
+        except ValueError as exc:
+            raise AnalysisError("Invalid MM/PBSA decomposition numbers") from exc
+        if not np.isfinite(numbers).all():
+            raise AnalysisError("Nonfinite MM/PBSA decomposition values")
+        row = {"resname": label.group(1), "residue": int(label.group(2)),
+               "partner": "receptor" if location.group(1) == "R" else "ligand"}
+        for i, term in enumerate(DECOMP_TERMS):
+            row[term] = {"mean": numbers[3 * i], "reported_std_dev": numbers[3 * i + 1],
+                         "reported_std_error": numbers[3 * i + 2]}
+        residues.append(row)
+    if not residues:
+        raise AnalysisError("MM/PBSA decomposition table is empty")
+    return {"status": "parsed", "method": method, "units": unit.group(1), "residues": residues,
+            "residue_numbering": "MMPBSA.py complex topology (solvent and ions stripped)",
             "error_interpretation": "Reported by MMPBSA.py; not corrected for frame correlation.",
             "result_sha256": file_hash(path)}
 
@@ -395,7 +675,80 @@ def _mmpbsa(config: dict | None, base: Path, top, replica_ids: list[str] | None 
     result.update({key: config[key] for key in ("source", "applicability", "entropy",
                                               "receptor_mask", "substrate_mask")})
     result["path"] = str(result_path)
+    if config.get("decomp_path") is not None:
+        decomp_path = _path(base, config["decomp_path"])
+        result["decomposition"] = {**parse_mmpbsa_decomp(decomp_path, config.get("method")),
+                                   "path": str(decomp_path)}
     return result
+
+
+def across_replicas(replicas: list[dict], definitions: list[dict], mmpbsa: dict) -> dict:
+    """Mean, sample SD and standard error of the replica averages.
+
+    Every included replica contributes one time average per quantity; frames are
+    never pooled. A hydrogen bond absent from one replica counts there as zero.
+    """
+    included = [rep for rep in replicas if rep["status"] == "included"]
+    quantities = {}
+
+    def add(name: str, values: dict[str, float], unit: str, periodic: bool = False) -> None:
+        if values:
+            quantities[name] = {**replica_statistics(values, periodic=periodic), "unit": unit}
+
+    for key in ("fit", "protein", "substrate"):
+        add(f"{key}_rmsd_A", {rep["id"]: rep[f"{key}_rmsd_A"]["mean"] for rep in included}, "Å")
+    for obs in definitions:
+        add(f"observables.{obs['id']}", {rep["id"]: rep["observables"][obs["id"]]["mean"] for rep in included},
+            OBSERVABLE_UNITS[obs["kind"]], obs["kind"] == "dihedral")
+    if included and "nac" in included[0]:
+        add("nac.fraction", {rep["id"]: rep["nac"]["fraction"] for rep in included}, "fraction of frames")
+        for channel in included[0]["nac"].get("channels", {}):
+            add(f"nac.channels.{channel}", {rep["id"]: rep["nac"]["channels"][channel]["fraction"]
+                                            for rep in included}, "fraction of frames")
+    for name in (included[0].get("measures", {}) if included else {}):
+        add(f"measures.{name}", {rep["id"]: rep["measures"][name]["mean"] for rep in included},
+            included[0]["measures"][name]["unit"])
+    units = {"temperature_K": "K", "total_energy_kcal_mol": "kcal/mol", "potential_energy_kcal_mol": "kcal/mol",
+             "volume_A3": "Å³", "density_g_cm3": "g/cm³"}
+    for key, unit in units.items():
+        add(f"thermo.{key}", {rep["id"]: rep["thermo"]["quantities"][key]["mean"] for rep in included
+                              if key in rep.get("thermo", {}).get("quantities", {})}, unit)
+    if mmpbsa.get("status") == "by_replica":
+        parsed = [row for row in mmpbsa["replicas"] if row["status"] == "parsed"]
+        for name in dict.fromkeys(item["name"] for row in parsed for item in row["components"]):
+            add(f"mmpbsa.{name}", {row["id"]: item["mean"] for row in parsed
+                                   for item in row["components"] if item["name"] == name},
+                parsed[0]["units"])
+    decomposition = []
+    if mmpbsa.get("status") == "by_replica":
+        rows = [row for row in mmpbsa["replicas"] if row["status"] == "parsed" and "decomposition" in row]
+        residues = {}
+        for row in rows:
+            for item in row["decomposition"]["residues"]:
+                residues.setdefault((item["residue"], item["resname"], item["partner"]), {})[row["id"]] = item
+        for (number, resname, partner), items in residues.items():
+            if len(items) != len(rows):
+                raise AnalysisError("MM/PBSA decompositions of the replicas list different residues")
+            entry = {"residue": number, "resname": resname, "partner": partner, "n": len(rows)}
+            for term in DECOMP_TERMS:
+                statistics = replica_statistics({name: item[term]["mean"] for name, item in items.items()})
+                entry[term] = {key: statistics[key] for key in ("mean", "std_dev", "std_error")}
+            decomposition.append(entry)
+    hbonds = {}
+    for name in (included[0].get("hbonds", {}) if included else {}):
+        pairs = {}
+        for rep in included:
+            for pair in rep["hbonds"][name]["pairs"]:
+                key = (pair["acceptor"], pair["donor_hydrogen"], pair["donor"])
+                pairs.setdefault(key, {other["id"]: 0.0 for other in included})[rep["id"]] = pair["fraction"]
+        rows = [{"acceptor": key[0], "donor_hydrogen": key[1], "donor": key[2],
+                 **replica_statistics(values), "unit": "fraction of frames"} for key, values in pairs.items()]
+        hbonds[name] = sorted(rows, key=lambda row: (-row["mean"], row["acceptor"], row["donor"],
+                                                     row["donor_hydrogen"]))
+    return {"n_replicas": len(included), "replicas": [rep["id"] for rep in included],
+            "quantities": quantities, "hbonds": hbonds, "mmpbsa_decomposition": decomposition,
+            "note": "Each replica contributes one time average; frames are not pooled. "
+                    "With one replica no deviation or standard error is given."}
 
 
 def load_completed(analysis_dir: Path) -> tuple[dict, list[dict]]:
@@ -483,22 +836,12 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
     imaged_ref = _coordinates(out / "reference.nc")
     if imaged_ref.shape != (1, len(top.atoms), 3):
         raise AnalysisError("Imaged reference atom count mismatch")
-    definitions = config.get("observables", [])
-    if not isinstance(definitions, list):
-        raise AnalysisError("observables must be a list")
-    ids = set()
-    for observation in definitions:
-        name = observation.get("id")
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name) or name in ids:
-            raise AnalysisError("Observable IDs must be unique simple names")
-        ids.add(name)
-        n = {"distance": 2, "angle": 3}.get(observation.get("kind"))
-        atoms = observation.get("atoms")
-        if n is None or not isinstance(atoms, list) or len(atoms) != n:
-            raise AnalysisError(f"Observable {name} must have two distance or three angle atoms")
-        matches = [atom_indices(top, mask) for mask in atoms]
-        if any(len(match) != 1 for match in matches) or len({m[0] for m in matches}) != n:
-            raise AnalysisError(f"Observable {name} masks must each select one distinct atom")
+    from .measures import SECTIONS as measure_sections
+    from .measures import collect_measures, fitted_commands, measure_commands, plan_measures
+    definitions = plan_observables(config.get("observables", []), top)
+    ids = {observation["id"] for observation in definitions}
+    periodic = {f"observables.{obs['id']}" for obs in definitions if obs["kind"] == "dihedral"}
+    measures = plan_measures(config, top)
     nac = config.get("nac")
     if nac is not None:
         if type(nac.get("occurrence")) is not bool:
@@ -507,7 +850,11 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
     replicas = config.get("replicas")
     if not isinstance(replicas, list) or not replicas:
         raise AnalysisError("Provide an explicit nonempty replica list")
+    energy_block = None
+    if any(isinstance(replica, dict) and "energy_outputs" in replica for replica in replicas):
+        energy_block = _integer(config.get("energy_block_size_records"), "energy_block_size_records")
     rep_ids, all_frames, sources, results, pca_coords = set(), [], [], [], []
+    artifacts = []
     used_native = set()
     for rep_index, replica in enumerate(replicas):
         rep_id = _text(replica.get("id"), "replica.id")
@@ -559,20 +906,20 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
                                "replica": rep_id, "stage": stage, "source": source_id,
                                "frame": native_frame, "time_ps": time})
         commands.append(imaging)
-        for i, obs in enumerate(definitions):
-            commands.append(f"{obs['kind']} Obs{i} {' '.join(obs['atoms'])} "
-                            f"{'noimage ' if obs['kind'] == 'distance' else ''}out obs_{i}.dat prec 24.16")
+        commands += observable_commands(definitions) + measure_commands(measures)
         commands += [f"rms Fit {masks['fit']} reference out fit.dat prec 24.16",
                      f"rms Protein {masks['protein_rmsd']} reference nofit out protein.dat prec 24.16",
                      f"rms Substrate {masks['substrate_rmsd']} reference nofit out substrate.dat prec 24.16",
-                     f"atomicfluct Fluct {masks['rmsf']} byatom out rmsf.dat prec 24.16"]
+                     f"atomicfluct Fluct {masks['rmsf']} byatom out rmsf.dat prec 24.16",
+                     f"atomicfluct FluctRes {masks['rmsf']} byres out rmsf_res.dat prec 24.16"]
+        commands += fitted_commands(measures)
         commands += [f"strip !({masks['pca']})", "trajout pca.nc netcdf"]
         run_cpptraj(executable, directory, commands, "analysis")
         for source_record in sources:
             if source_record["replica"] == rep_id and file_hash(Path(source_record["path"])) != source_record["sha256"]:
                 raise AnalysisError(f"Source trajectory changed during analysis: {source_record['path']}")
         n = len(frames)
-        observations = {}
+        series = {}
         for key in ("fit", "protein", "substrate"):
             values = _table(directory / f"{key}.dat", n, 2)
             if not np.array_equal(values[:, 0], np.arange(1, n + 1)):
@@ -580,19 +927,62 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
             for frame, value in zip(frames, values[:, 1]):
                 frame[f"{key}_rmsd_A"] = float(value)
             summary[f"{key}_rmsd_A"] = block_summary(values[:, 1], block_size)
+            series[f"{key}_rmsd_A"] = values[:, 1]
         fluctuations = _table(directory / "rmsf.dat", len(selection["rmsf"]), 2)
         if not np.array_equal(fluctuations[:, 0], np.array(selection["rmsf"]) + 1):
             raise AnalysisError("RMSF atom indices differ from the original topology selection")
         summary["rmsf"] = [{"atom": int(row[0]), "rmsf_A": float(row[1])} for row in fluctuations]
-        for i, obs in enumerate(definitions):
-            values = _table(directory / f"obs_{i}.dat", n, 2)[:, 1]
-            observations[obs["id"]] = values
+        residues = sorted({top.atoms[i].residue.idx + 1 for i in selection["rmsf"]})
+        fluctuations = _table(directory / "rmsf_res.dat", len(residues), 2)
+        if not np.array_equal(fluctuations[:, 0], residues):
+            raise AnalysisError("RMSF residue numbers differ from the original topology selection")
+        summary["rmsf_by_residue"] = [{"residue": int(row[0]), "resname": top.residues[int(row[0]) - 1].name,
+                                       "rmsf_A": float(row[1])} for row in fluctuations]
+        observations, observable_summaries = read_observables(definitions, directory, n, block_size)
+        for name, values in observations.items():
             for frame, value in zip(frames, values):
-                frame.setdefault("observables", {})[obs["id"]] = float(value)
-            summary.setdefault("observables", {})[obs["id"]] = block_summary(values, block_size)
+                frame.setdefault("observables", {})[name] = float(value)
+            summary.setdefault("observables", {})[name] = observable_summaries[name]
+            series[f"observables.{name}"] = values
+        measure_summary, measure_series = collect_measures(measures, directory, n)
+        summary.update(measure_summary)
+        if "correlation" in measure_summary:
+            artifacts.append(measure_summary["correlation"]["file"])
+        for name, item in measure_series.items():
+            for frame, value in zip(frames, item["values"]):
+                frame.setdefault("measures", {})[name] = float(value)
+            summary.setdefault("measures", {})[name] = {**block_summary(item["values"], block_size),
+                                                        "unit": item["unit"]}
+            series[f"measures.{name}"] = item["values"]
+        if "energy_outputs" in replica:
+            outputs = replica["energy_outputs"]
+            if not isinstance(outputs, list) or not outputs:
+                raise AnalysisError(f"energy_outputs of {rep_id} must be a nonempty list of MD output files")
+            outputs = [_path(base, value) for value in outputs]
+            records = parse_energy_records(outputs)
+            inside = ((records["time_ps"] >= frames[0]["time_ps"] - 1e-6)
+                      & (records["time_ps"] <= frames[-1]["time_ps"] + 1e-6))
+            if not inside.any():
+                raise AnalysisError(f"No energy record of {rep_id} lies in the analyzed time window")
+            records = {key: values[inside] for key, values in records.items()}
+            with (directory / "thermo.csv").open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(records)
+                writer.writerows(zip(*(values.tolist() for values in records.values())))
+            artifacts.append(f"{directory.name}/thermo.csv")
+            summary["thermo"] = {
+                "records": int(inside.sum()), "file": f"{directory.name}/thermo.csv",
+                "time_start_ps": float(records["time_ps"][0]), "time_end_ps": float(records["time_ps"][-1]),
+                "sources": [{"path": str(path), "sha256": file_hash(path)} for path in outputs],
+                "quantities": {key: block_summary(values, energy_block)
+                               for key, values in records.items() if key != "time_ps"}}
+            for key, values in records.items():
+                if key != "time_ps":
+                    series[f"thermo.{key}"] = values
         if nac is not None:
             channel_hits = evaluate_nac_channels(observations, nac)
             hits = np.logical_or.reduce(list(channel_hits.values()))
+            series["nac"] = hits.astype(float)
             for frame, hit in zip(frames, hits):
                 frame["nac"] = bool(hit)
             summary["nac"] = {"count": int(hits.sum()), "denominator": n,
@@ -607,6 +997,8 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
                         "blocks": block_summary(values.astype(float), block_size)["blocks"]}
                     for frame, hit in zip(frames, values):
                         frame.setdefault("nac_channels", {})[channel] = bool(hit)
+        summary["correlated_error"] = {name: correlated_error(values, periodic=name in periodic)
+                                       for name, values in series.items()}
         xyz = _coordinates(directory / "pca.nc")
         if xyz.shape != (n, len(selection["pca"]), 3):
             raise AnalysisError("PCA output atom/frame selection mismatch")
@@ -629,30 +1021,42 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
                 "protein_rmsd_A", "substrate_rmsd_A", "nac"]
         channel_ids = [channel["id"] for channel in nac["any_of"]] if nac and "any_of" in nac else []
         keys.extend(f"nac_{channel}" for channel in channel_ids)
+        keys.extend(all_frames[0].get("measures", {}))
         writer = csv.DictWriter(stream, fieldnames=keys, extrasaction="ignore")
         writer.writeheader()
         for frame in all_frames:
-            row = dict(frame)
+            row = {**frame, **frame.get("measures", {})}
             row.update({f"nac_{channel}": frame["nac_channels"][channel] for channel in channel_ids})
             writer.writerow(row)
     atoms = [{"index": a.idx + 1, "name": a.name, "residue": a.residue.idx + 1,
               "resname": a.residue.name, "atomic_number": a.atomic_number} for a in top.atoms]
+    mmpbsa = _mmpbsa(config.get("mmpbsa"), base, top,
+                     [rep["id"] for rep in results if rep["status"] == "included"])
     result = {"schema_version": 1, "case": case, "status": "complete", "frames": len(all_frames),
               "topology_sha256": top_hash,
               "topology_source": str(top_path), "atoms": atoms, "cpptraj": {"path": executable, "version": version},
               "reference": {"path": str(ref_path), "frame": ref_frame, "sha256": ref_hash,
                             "atom_order": "same supplied topology; AMBER coordinates contain no atom names"},
-              "masks": masks, "selection_indices": {k: [i + 1 for i in v] for k, v in selection.items()},
+              "masks": masks,
+              "selection_indices": {**{k: [i + 1 for i in v] for k, v in selection.items()},
+                                    **({"correlation": measures["correlation"]["atom_indices"]}
+                                       if measures["correlation"] else {})},
               "imaging": config["imaging"], "observables": definitions, "nac_definition": nac,
-              "sources": sources, "replicas": results, "pca": {"model": "pca.json", "components": components},
-              "mmpbsa": _mmpbsa(config.get("mmpbsa"), base, top,
-                                 [rep["id"] for rep in results if rep["status"] == "included"]),
+              "measures": {key: config[key] for key in measure_sections if config.get(key)},
+              "sources": sources, "replicas": results,
+              "pca": {"model": "pca.json", "components": components,
+                      "explained_fraction": pca["explained_fraction"]},
+              "mmpbsa": mmpbsa,
+              "across_replicas": across_replicas(results, definitions, mmpbsa),
               "limits": ["Block summaries are descriptive; statistical independence is not established.",
                          "No confidence intervals or convergence claims are inferred.",
-                         "AMBER coordinates rely on the declared topology atom order."]}
+                         "AMBER coordinates rely on the declared topology atom order.",
+                         "Within-replica standard errors assume a stationary series much longer "
+                         "than its correlation time.",
+                         "Across-replica standard errors treat each replica as one sample."]}
     if file_hash(ref_path) != ref_hash or file_hash(top_path) != top_hash:
         raise AnalysisError("Reference or topology changed during analysis")
     result["artifact_sha256"] = {name: file_hash(out / name) for name in
                                  ("topology.parm7", "reference.nc", "frames.json", "frames.csv",
-                                  "pca.json", "config.json")}
+                                  "pca.json", "config.json", *artifacts)}
     return result

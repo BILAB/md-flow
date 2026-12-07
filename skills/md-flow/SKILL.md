@@ -74,7 +74,8 @@ The equilibration gate does not establish NAC occupancy or convergence.
 ## Analysis, sampling, and reports
 
 Read [analysis.md](analysis.md) for the analysis YAML schema, common-reference imaging and
-fitting, PCA, per-replica statistics, and native-frame sampling.
+fitting, PCA, optional measurements (hydrogen bonds, water, shape, secondary structure,
+energy series), within-replica and across-replica errors, and native-frame sampling.
 Read [run_mmpbsa.md](run_mmpbsa.md) before choosing receptor/substrate/cofactor
 partitions and GB versus PB.
 

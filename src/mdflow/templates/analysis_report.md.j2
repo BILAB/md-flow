@@ -1,4 +1,12 @@
-# {{ result.case|md }} — MD analysis
+{% macro table_block(table) %}
+### {{ table.title|md }}
+
+{{ table.caption|md }}
+
+|{% for column in table.columns %} {{ column|md }} |{% endfor %}
+|{% for column in table.columns %} --- |{% endfor %}
+{% for row in table.rows %}|{% for cell in row %} {{ cell|md }} |{% endfor %}
+{% endfor %}{% endmacro %}# {{ result.case|md }} — MD analysis
 
 {{ result.frames }} analyzed frames across {{ included|length }} included replicas.
 
@@ -24,7 +32,7 @@ Each channel requires all its conditions in the same frame. The integrated count
 ![{{ plot.title }}]({{ assets_name|urlencode }}/{{ plot.relative }})
 
 {{ plot.caption }}
-{% endfor %}
+{% endfor %}{% for table in tables.structure %}{{ table_block(table) }}{% endfor %}
 ### Block diagnostics
 
 Contiguous block means are descriptive; short final blocks are retained. No independent-frame standard error or confidence interval is inferred. Full block values for RMSD, geometry and NAC are in [result.json]({{ assets_name|urlencode }}/result.json).
@@ -48,7 +56,7 @@ Applicability: {{ mb.applicability|md }}. Source: {{ mb.source|md }}.
 {% endif %}
 {% else %}
 {{ mb.reason|md }}
-{% endif %}
+{% endif %}{% for table in tables.energy %}{{ table_block(table) }}{% endfor %}
 ### Selected structures
 
 {% if snapshots %}| Replica / stage | Native frame | Time (ns) | Selection reason | Structure |
@@ -81,7 +89,7 @@ All criteria must hold together (AND):
 {% endfor %}{% endif %}
 Source: {{ result.nac_definition.source|md }}.
 {% else %}No NAC criteria configured.
-{% endif %}
+{% endif %}{% for table in tables.methods %}{{ table_block(table) }}{% endfor %}
 Full native trajectory windows, times, source identities and atom mappings are in the data files.
 
 ## Interpretation
@@ -97,4 +105,4 @@ MM/PBSA DELTA TOTAL is a model-dependent endpoint energy estimate. PCA coordinat
 ## Data and writing template
 
 {% for link in links %}- [{{ link.name }}]({{ assets_name|urlencode }}/{{ link.relative }})
-{% endfor %}
+{% endfor %}{% for table in tables.supplement %}{{ table_block(table) }}{% endfor %}

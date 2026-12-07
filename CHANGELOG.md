@@ -33,6 +33,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `skills/md-flow/engines.md`; optional extras `openmm` and `cupotential`;
   `tests/test_openmm_engine.py` and the sander/OpenMM single-point parity test
   `tests/integration/test_openmm_parity.py`; `docs/validation.md`.
+- **More trajectory analysis** in `mdflow analyze`. Observables: `dihedral`
+  (circular statistics), `distance` between group centres (`center`), and
+  `min_distance` over several atom pairs. Optional sections `hbonds` (occupancy,
+  solute–water bonds and water bridges), `water_sites` (waters in two shells),
+  `radius_of_gyration`, `sasa`, `contacts`, `secondary_structure` and
+  `correlation`. `energy_outputs` adds the temperature, density and energy
+  series of the MD outputs. MM/PBSA parsing keeps the energy terms and reads a
+  per-residue decomposition (`decomp_path`). Results add RMSF per residue, the
+  variance each PCA component explains, a within-replica standard error from the
+  statistical inefficiency, and the mean, SD and standard error across replicas.
+  Both reports show the new tables and figures.
 
 ### Agent workflow
 

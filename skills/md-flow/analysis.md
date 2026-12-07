@@ -47,8 +47,17 @@ nonfinite data, inconsistent topology and overlapping windows are errors.
 
 ## Chemistry-specific geometry and NAC
 
-Define named observables with `kind: distance` (2 single-atom masks) or
-`kind: angle` (3 masks). Add `nac` only after the criteria and their source are
+Define named observables under `observables`:
+
+| `kind` | selection | value |
+| --- | --- | --- |
+| `distance` | `atoms`: 2 single-atom masks | Å |
+| `distance` with `center: mass` or `center: geometry` | `atoms`: 2 masks, each an atom group that does not overlap the other | distance between the two centres, Å |
+| `angle` | `atoms`: 3 single-atom masks | degrees |
+| `dihedral` | `atoms`: 4 single-atom masks | degrees, −180 to 180; means and blocks are circular |
+| `min_distance` | `pairs`: 2 or more `[mask, mask]` pairs of single atoms | shortest pair distance in each frame, Å; `closest_pair_frames` counts how often each pair is the shortest |
+
+Add `nac` only after the criteria and their source are
 settled. Every criterion names an observable and exact `op` (`<`, `<=`, `>`,
 `>=`) plus its value in Å or degrees. Conditions are ANDed on the same frame.
 There is no universal NAC cutoff. A definition supplied by the paper must keep
@@ -81,6 +90,76 @@ population. Keep the valid-frame denominator, zero-hit cases and per-replica
 fractions. Block averages describe time behavior; they do not establish
 independence, a confidence interval, or convergence.
 
+## Optional measurements
+
+Each section below is optional and is measured for every included replica.
+Lists take entries with a unique `id`; unknown keys are errors.
+
+```yaml
+hbonds:
+  - id: asp124
+    donor_mask: ':1-310'
+    acceptor_mask: ':124@OD1,OD2'
+    distance: 3.0            # donor-acceptor heavy atoms, Å
+    angle: 135               # donor-H-acceptor, degrees
+    bridging_water_mask: ':WAT'   # optional: adds solute-water bonds and water bridges
+water_sites:
+  - {id: active_site, site_mask: ':124@OD1,OD2', water_mask: ':WAT', first_shell: 3.4, second_shell: 5.0}
+radius_of_gyration:
+  - {id: protein, mask: ':1-310&!@H='}
+sasa:
+  - {id: substrate, mask: ':311', solute_mask: ':1-311'}
+contacts:
+  - {id: pocket, mask_a: ':311&!@H=', mask_b: ':1-310&!@H=', cutoff: 4.5}
+secondary_structure: {mask: ':1-310'}
+correlation: {mask: ':1-310@CA'}
+```
+
+The masks and cutoffs above are examples, not defaults; take the hydrogen-bond
+and shell criteria from the definition you will cite.
+
+- `hbonds` (cpptraj `hbond`): for each donor–hydrogen–acceptor triple, the
+  fraction of analyzed frames in which it is formed, with its mean distance and
+  angle. With `bridging_water_mask`, bonds between the solute masks and water
+  and the residue pairs bridged by one water are listed separately.
+- `water_sites` (cpptraj `watershell`): the number of waters within
+  `first_shell` of the site atoms, and between `first_shell` and `second_shell`,
+  in every frame.
+- `radius_of_gyration` (cpptraj `radgyr`, mass-weighted) and `sasa` (cpptraj
+  `surf`, the LCPO approximation). `sasa` is the surface of `mask` within
+  `solute_mask`. LCPO is fitted to proteins: it can return a negative area for
+  a small buried ligand, and atom types without LCPO parameters are listed in
+  `result.json`.
+- `contacts` (cpptraj `nativecontacts`): atom pairs of the two masks within
+  `cutoff`. `native` counts the pairs that are also in contact in the reference
+  structure; `total` adds the others.
+- `secondary_structure` (cpptraj `secstruct`, DSSP): the fraction of residues
+  in each class per frame, and per residue over the frames.
+- `correlation` (cpptraj `matrix correl`): the cross-correlation of the atomic
+  displacements after the fit, written per replica to `correlation.dat`. Every
+  selected atom must move.
+
+Series are in `frames.json` and `frames.csv` (`measures`), summaries in
+`result.json`, and both reports show a figure or table for each.
+
+## Energy and density series
+
+To check temperature, density and energies over the analyzed window, list the
+MD output files of each replica and set the block size in records:
+
+```yaml
+replicas:
+  - id: rep01
+    # stage, status and trajectories as above
+    energy_outputs: [rep01/f_pr/md1.out, rep01/f_pr/md2.out]
+energy_block_size_records: 100
+```
+
+The energy records (`NSTEP = …`, before the averages block) whose time lies in
+the analyzed window are written to `replica_NNN/thermo.csv` and summarised:
+temperature, total and potential energy, volume and density. Times must
+increase across the listed files.
+
 ## Existing MM/PBSA outputs
 
 Run `mdflow mmpbsa -c system.yaml` separately after checking its chemical
@@ -110,6 +189,36 @@ mmpbsa:
 
 Do not pool trajectory frames to manufacture a replica error bar. A single
 global result path is accepted only for a single included replica.
+
+The energy terms of the summary (van der Waals, electrostatic, polar and
+non-polar solvation, gas and solvation totals) are parsed with `DELTA TOTAL`.
+To add per-residue contributions, give the per-residue decomposition file next
+to `path`: `decomp_path: rep01/g_mmpbsa/DECOMP_MMPBSA_PER_RESIDUE.dat`
+(`mmpbsa.decomp: [2]`, see [run_mmpbsa.md](run_mmpbsa.md)). The reports list
+the residues with the largest contributions. Pairwise decompositions are not
+read.
+
+## Averages and their errors
+
+`result.json` gives two kinds of standard error. Report which one you use.
+
+- **Within one replica** (`correlated_error`): the standard error of a time
+  average from the statistical inefficiency g of the series, SE = SD √(g/N).
+  g comes from the autocorrelation function, summed until it first drops to
+  zero. It assumes a stationary series much longer than its correlation time;
+  a drifting series gives a large g and few effective samples, and a constant
+  or very short series is reported as not estimated.
+- **Across replicas** (`across_replicas`): each included replica contributes
+  one time average per quantity (RMSD, observables, NAC fraction, optional
+  measurements, energy series, MM/PBSA terms, hydrogen-bond fractions). The
+  mean, sample SD and SE = SD/√n treat a replica as one sample. A hydrogen
+  bond absent from a replica counts as zero there. With one replica no SE is
+  given.
+
+Block averages remain as a description of time behaviour. RMSF is also given
+per residue (`rmsf_by_residue`), and PCA reports the fraction of the variance
+each retained component explains (`explained_fraction`). None of these
+establishes convergence.
 
 ## Sampling and delivery
 
@@ -142,4 +251,8 @@ replicas and any requested analysis that did not succeed.
 
 Primary method references: [cpptraj RMSD](https://amberhub.chpc.utah.edu/rmsd/),
 [RMSF](https://amberhub.chpc.utah.edu/atomicfluct-rmsf/),
-[PCA](https://amberhub.chpc.utah.edu/introduction-to-principal-component-analysis/).
+[PCA](https://amberhub.chpc.utah.edu/introduction-to-principal-component-analysis/);
+cpptraj, [Roe and Cheatham 2013](https://doi.org/10.1021/ct400341p); LCPO
+surface areas, [Weiser et al. 1999](https://doi.org/10.1002/(SICI)1096-987X(19990130)20:2%3C217::AID-JCC4%3E3.0.CO;2-A);
+DSSP, [Kabsch and Sander 1983](https://doi.org/10.1002/bip.360221211);
+statistical inefficiency, [Chodera et al. 2007](https://doi.org/10.1021/ct0502864).
