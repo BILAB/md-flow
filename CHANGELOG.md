@@ -48,7 +48,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   replicas each, on two GPU models. Density, Cα RMSD and a salt-bridge distance
   agree; the printed temperature (0.45–0.46 K) and potential energy (0.29 %)
   differ, and single points on the same frames place the difference in the
-  dynamics, not the energy function.
+  dynamics, not the energy function. Runs at a 1 fs step shrink both
+  differences (to 0.18 K and 51 kcal/mol): they come from the two Langevin
+  integrators.
 
 ### Agent workflow
 
