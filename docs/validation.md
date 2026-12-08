@@ -93,20 +93,19 @@ The EPtot difference in section 1 therefore comes from the configurations the
 runs visited, not from how the energy is computed. The engines integrate Langevin
 dynamics with different schemes at the same 2 fs step (pmemd's `ntt=3`
 integrator and OpenMM's `LangevinMiddleIntegrator`), and each prints the
-temperature from its own velocities. Section 3 tests whether the differences in
-temperature and potential energy depend on the time step.
+temperature from its own velocities.
 
-### 3. Production at a 1 fs step
+### 3. Production at a 1 fs time step
 
-Both engines were run again with the production step set to 1 fs
-(`md.production.dt: 0.001`), 2 ns per replica in two segments. Everything else
-is as above, and the stages before production keep their 2 fs step. Two
-independent sets of three replicas per engine were run. The first prints the
-energies every 10 ps, as the 10 ns runs do. The second prints them every 1 ps,
-because the 150 prints per replica of the first set left the temperature
-difference uncertain (2σ 0.33 K). Both write a frame every 10 ps. The first
-0.5 ns of each replica is discarded and the remaining 1.5 ns averaged, with the
-criterion of section 1.
+To test whether the temperature and EPtot differences of section 1 come from
+the integration schemes, both engines were also run with a 1 fs production time
+step (`md.production.dt: 0.001`), 2 ns per replica in two segments. Everything
+else is as above, and the stages before production keep their 2 fs time step.
+Two independent sets of three replicas were run with each engine. The runs of
+the first set print the energies every 10 ps, as the 10 ns runs do. Those of
+the second print them every 1 ps, which gives 1,500 temperature values per
+replica in place of 150. The first 0.5 ns of each replica is discarded and the
+remaining 1.5 ns averaged, with the criterion of section 1.
 
 Energies every 10 ps:
 
@@ -128,46 +127,44 @@ Energies every 1 ps:
 | Cα RMSD (Å) | 1.00, 1.14, 1.34 | 1.85, 1.30, 1.36 | 0.34 | 0.40 | yes |
 | K11 NZ–E34 CD (Å) | 4.69, 7.46, 6.27 | 3.75, 4.31, 4.27 | −2.03 | 1.64 | **no** |
 
-The next table compares each engine at the two steps. The 2 fs values are the
-9 ns averages of section 1 in environment A; the 1 fs values average the six
-replicas of both sets.
+Both differences shrink at 1 fs. The EPtot difference falls from
+−206 kcal/mol to −50 and −51 kcal/mol, a factor of four, as expected for an
+error proportional to the square of the time step. The
+temperature difference falls from 0.46 K to 0.18 K in the set with 1,500 values
+per replica; the set with 150 values gives 0.39 K with a 2σ of 0.33 K and cannot
+resolve the change. Both quantities still differ by more than 2σ at 1 fs.
+Density and Cα RMSD agree in both sets. The salt-bridge distance agrees in the
+first set and differs in the second; its replica means range from 3.6 to 8.0 Å
+over the twelve replicas, so 1.5 ns per replica is short for it, and section 1
+compares the structural observables over 10 ns.
 
-| quantity | engine | 2 fs | 1 fs | 1 fs − 2 fs | 2σ |
+The next table compares each engine with itself at the two time steps. The 2 fs
+values are the 9 ns averages of section 1 in environment A, and the 1 fs values
+are the averages over the six replicas of both sets.
+
+| observable | engine | 2 fs | 1 fs | Δ (1 fs − 2 fs) | 2σ of Δ |
 | --- | --- | --- | --- | --- | --- |
 | T (K) | pmemd | 300.04 | 299.93 | −0.11 | 0.16 |
 | T (K) | OpenMM | 300.51 | 300.22 | −0.29 | 0.14 |
 | EPtot (kcal/mol) | pmemd | −71,776.28 | −71,920.74 | −144.46 | 10.31 |
 | EPtot (kcal/mol) | OpenMM | −71,982.25 | −71,971.55 | 10.70 | 8.73 |
 
-- The EPtot difference between the engines falls from −206 kcal/mol at 2 fs to
-  −50 and −51 kcal/mol at 1 fs, a factor of four, as for an error proportional
-  to the square of the step. Almost all of the change is in pmemd: its EPtot is
-  144 kcal/mol (0.20 %) lower at 1 fs than at 2 fs, while OpenMM's rises by
-  11 kcal/mol. Extrapolated to zero step under that assumption,
-  (4 E(1 fs) − E(2 fs)) / 3, the engines give −71,968.9 (pmemd) and
-  −71,968.0 kcal/mol (OpenMM), 0.9 kcal/mol apart (2σ 14.5).
-- OpenMM prints a temperature above the 300 K target, by 0.51 K at 2 fs and by
-  0.22 K at 1 fs. pmemd prints 300.04 K at 2 fs and 299.93 K at 1 fs, the target
-  within its error. In the set with 1,500 prints per replica the engines differ
-  by 0.18 K, against 0.46 K at 2 fs.
-- Density and Cα RMSD agree in both sets. The salt-bridge distance differs in
-  the second set (−2.03 Å, 2σ 1.64) and not in the first. Its replica means
-  range from 3.6 to 8.0 Å with either engine, and 1.5 ns per replica is short
-  for it; the 10 ns runs of section 1 are the test for the structural
-  observables.
+Most of the EPtot change is in pmemd, and the temperature change is in OpenMM.
+The EPtot of pmemd is 144 kcal/mol (0.20 %) lower at 1 fs than at 2 fs, while
+that of OpenMM rises by 11 kcal/mol. If the error is proportional to the square
+of the time step, the value at zero time step is (4 E(1 fs) − E(2 fs)) / 3,
+which gives −71,968.9 kcal/mol for pmemd and −71,968.0 kcal/mol for OpenMM,
+0.9 kcal/mol apart (2σ 14.5). OpenMM prints a temperature above the 300 K
+target, by 0.51 K at 2 fs and by 0.22 K at 1 fs, while pmemd prints the target
+within its error at both time steps.
 
-Both differences of section 1 therefore shrink with the time step: they come
-from the two integration schemes, each in a different quantity. At 2 fs pmemd's
-`ntt=3` integrator samples configurations of higher potential energy, and
-OpenMM's `LangevinMiddleIntegrator` prints a higher temperature. At 1 fs the
-temperature and EPtot still differ by more than 2σ.
-
-Production speed at 1 fs as printed: 382–389 ns/day with pmemd and 485–496 ns/day
-with OpenMM.
+The differences of section 1 therefore come from the two integration schemes.
+At 2 fs, pmemd's `ntt=3` integrator samples configurations of higher potential
+energy, and OpenMM's `LangevinMiddleIntegrator` prints a higher temperature.
 
 ### Not checked in this entry
 
-- Steps below 1 fs, and the 1 fs runs in environment B.
+- Time steps below 1 fs, and the 1 fs runs in environment B.
 - Ligand complexes, restrained production runs and MM/PBSA against pmemd.
 - cuPotential against pmemd.
 

@@ -87,11 +87,10 @@ OpenMM 8.6.1, and with Amber 24 and OpenMM 8.4.0):
   energy 206–211 kcal/mol (0.29 %) lower. Single points on the same frames differ by
   3 kcal/mol on average, so the difference comes from the dynamics, not from
   the energy function.
-- Both differences shrink at a 1 fs step (2 ns runs), to 0.18 K and
-  51 kcal/mol. They come from the two Langevin integrators. pmemd's potential
-  energy is 144 kcal/mol lower at 1 fs than at 2 fs, while OpenMM's rises by 11.
-  OpenMM prints a temperature 0.51 K above the target at 2 fs and 0.22 K above
-  it at 1 fs, while pmemd prints the target at both steps.
+- Both differences shrink at a 1 fs time step, to 0.18 K and 51 kcal/mol, so
+  they come from the two Langevin integrators. At 2 fs the potential energy of
+  pmemd is 144 kcal/mol above its 1 fs value, and OpenMM prints a temperature
+  0.51 K above the target (0.22 K at 1 fs).
 
 ## cuPotential
 
