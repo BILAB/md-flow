@@ -187,16 +187,18 @@ def analyze(analysis_path: str, output_path: str) -> None:
 @click.option("-a", "--analysis", "analysis_path", required=True,
               type=click.Path(exists=True, file_okay=False))
 @click.option("-o", "--output", "output_path", required=True, type=click.Path())
-@click.option("--method", type=click.Choice(["uniform", "cluster"]), required=True)
+@click.option("--method", type=click.Choice(["uniform", "cluster", "rmsd"]), required=True)
 @click.option("--count", type=click.IntRange(min=1), required=True)
 @click.option("--seed", type=int, required=True)
 @click.option("--nac-only", is_flag=True, help="Select only native frames passing the configured NAC criteria.")
+@click.option("--clustering", default=None,
+              help="With --method rmsd: ID of the clustering entry whose representative frames are taken.")
 def sample(analysis_path: str, output_path: str, method: str, count: int,
-           seed: int, nac_only: bool) -> None:
+           seed: int, nac_only: bool, clustering: Optional[str]) -> None:
     """Select actual trajectory frames with provenance; never PCA-mode frames."""
     from .sampling import sample_snapshots
     result = sample_snapshots(Path(analysis_path), Path(output_path), method=method,
-                              count=count, seed=seed, nac_only=nac_only)
+                              count=count, seed=seed, nac_only=nac_only, clustering=clustering)
     click.echo(json.dumps(result, indent=2, default=str))
 
 

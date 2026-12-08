@@ -118,6 +118,22 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
              else "Configured geometry fractions by replica",
              "Exact configured geometry boundaries; overlapping channel hits count once per frame. "
              "No confidence interval or independent-frame assumption.", False)
+    for index, (name, entry) in enumerate(result.get("clustering", {}).items()):
+        rows = [item["cluster"] for item in entry["clusters"][:10]] + ([-1] if entry["noise_frames"] else [])
+        fig, ax = figure(f"clustering_{index}", "Time (ns)", "Cluster")
+        for i, rep in enumerate(replicas):
+            data = [f for f in by_replica[rep["id"]] if f["clusters"][name] in rows]
+            shift = (i - (len(replicas) - 1) / 2) * 0.6 / len(replicas)
+            ax.plot([f["time_ps"] / 1000 for f in data], [rows.index(f["clusters"][name]) + shift for f in data],
+                    "o", markersize=2.5, color=palette[i % len(palette)], label=rep["id"])
+        ax.set_yticks(range(len(rows)), ["noise" if number < 0 else str(number) for number in rows])
+        ax.set_ylim(len(rows) - 0.5, -0.5)
+        save(fig, ax, f"clustering_{index}", f"RMSD clusters over time: {name}",
+             "Cluster of each clustered frame; cluster 0 has the most frames."
+             + (f" The 10 most populated of {len(entry['clusters'])} clusters are shown."
+                if len(entry["clusters"]) > 10 else "")
+             + (" Analyzed frames outside the clustered selection are not drawn."
+                if entry["frames_clustered"] < entry["frames_analyzed"] else ""))
     for index, observable in enumerate(result["observables"]):
         kind, name = observable["kind"], observable["id"]
         caption = f"{kind.capitalize()} from the explicit topology atom masks."
@@ -268,6 +284,25 @@ def _tables(result: dict) -> dict[str, list[dict]]:
                     "columns": ["Bridged residues", *names],
                     "rows": [[label, *[_format(values.get(rep, 0.0), 3) for rep in names]]
                              for label, values in ranked]})
+    for name, entry in result.get("clustering", {}).items():
+        shown = entry["clusters"][:10]
+        ids = list(shown[0]["by_replica"])
+        tables["structure"].append({
+            "title": f"RMSD clusters: {name}",
+            "caption": f"{entry['frames_clustered']} of {entry['frames_analyzed']} analyzed frames"
+                       + (" (the NAC frames)" if entry["settings"]["frames"] == "nac" else "")
+                       + f" clustered by the {entry['metric']}. Within-cluster distance is the mean RMSD between "
+                       f"the frames of a cluster. The representative is the {entry['representative_rule']}."
+                       + (f" The {len(shown)} most populated of {len(entry['clusters'])} clusters are listed."
+                          if len(entry["clusters"]) > len(shown) else "")
+                       + (f" {entry['noise_frames']} frames belong to no cluster." if entry["noise_frames"] else ""),
+            "columns": ["Cluster", "Frames", "Fraction", *ids, "Within-cluster distance (Å)", "Silhouette",
+                        "Representative replica", "Native frame", "Time (ns)"],
+            "rows": [[str(item["cluster"]), str(item["frames"]), _format(item["fraction"], 3),
+                      *[str(item["by_replica"][rep]) for rep in ids], _format(item["average_distance_A"], 3),
+                      _format(item["silhouette"], 3), item["representative"]["replica"],
+                      str(item["representative"]["frame"]), _format(item["representative"]["time_ps"] / 1000, 5)]
+                     for item in shown]})
     if mmpbsa["status"] == "by_replica" and across:
         rows = [statistics(name.split(".", 1)[1], item, 5) for name, item in across["quantities"].items()
                 if name.startswith("mmpbsa.")]
@@ -313,6 +348,17 @@ def _tables(result: dict) -> dict[str, list[dict]]:
         tables["methods"].append({"title": "Optional measurements",
                                   "caption": "Selections and cutoffs as configured; distances in Å, angles in degrees.",
                                   "columns": ["Measurement", "ID", "Settings"], "rows": rows})
+    rows = [[name, entry["settings"]["mask"], str(entry["atoms"]),
+             "; ".join(f"{key}: {str(value).lower() if isinstance(value, bool) else value}"
+                       for key, value in entry["settings"].items() if key != "mask"),
+             str(len(entry["clusters"])), _format(entry["quality"]["dbi"], 3), _format(entry["quality"]["psf"], 4)]
+            for name, entry in result.get("clustering", {}).items()]
+    if rows:
+        tables["methods"].append({
+            "title": "RMSD clustering",
+            "caption": "Settings as configured; distances in Å. DBI is the Davies–Bouldin index (lower means "
+                       "better separated clusters) and pSF the pseudo-F statistic (higher means better separated).",
+            "columns": ["ID", "Mask", "Atoms", "Settings", "Clusters found", "DBI", "pSF"], "rows": rows})
     rows = []
     for rep in included:
         for name, error in rep.get("correlated_error", {}).items():

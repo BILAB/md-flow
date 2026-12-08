@@ -838,6 +838,7 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
         raise AnalysisError("Imaged reference atom count mismatch")
     from .measures import SECTIONS as measure_sections
     from .measures import collect_measures, fitted_commands, measure_commands, plan_measures
+    from .clustering import plan_clustering, replica_commands, run_clustering
     definitions = plan_observables(config.get("observables", []), top)
     ids = {observation["id"] for observation in definitions}
     periodic = {f"observables.{obs['id']}" for obs in definitions if obs["kind"] == "dihedral"}
@@ -847,6 +848,7 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
         if type(nac.get("occurrence")) is not bool:
             raise AnalysisError("nac.occurrence must explicitly be true or false")
         evaluate_nac({name: np.zeros(0) for name in ids}, nac)
+    clusterings = plan_clustering(config, top, nac is not None)
     replicas = config.get("replicas")
     if not isinstance(replicas, list) or not replicas:
         raise AnalysisError("Provide an explicit nonempty replica list")
@@ -912,7 +914,7 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
                      f"rms Substrate {masks['substrate_rmsd']} reference nofit out substrate.dat prec 24.16",
                      f"atomicfluct Fluct {masks['rmsf']} byatom out rmsf.dat prec 24.16",
                      f"atomicfluct FluctRes {masks['rmsf']} byres out rmsf_res.dat prec 24.16"]
-        commands += fitted_commands(measures)
+        commands += fitted_commands(measures) + replica_commands(clusterings)
         commands += [f"strip !({masks['pca']})", "trajout pca.nc netcdf"]
         run_cpptraj(executable, directory, commands, "analysis")
         for source_record in sources:
@@ -1015,18 +1017,24 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
     _json(out / "pca.json", pca)
     for frame, projection in zip(all_frames, projections):
         frame["pc"] = projection.tolist()
+    clustering, cluster_files = run_clustering(
+        clusterings, out, executable, top,
+        [(rep["id"], rep["data_dir"], rep["frames"]) for rep in results if rep["status"] == "included"], all_frames)
+    artifacts += cluster_files
     _json(out / "frames.json", all_frames)
     with (out / "frames.csv").open("w", newline="", encoding="utf-8") as stream:
         keys = ["case", "replica", "stage", "source", "frame", "time_ps", "fit_rmsd_A",
                 "protein_rmsd_A", "substrate_rmsd_A", "nac"]
         channel_ids = [channel["id"] for channel in nac["any_of"]] if nac and "any_of" in nac else []
         keys.extend(f"nac_{channel}" for channel in channel_ids)
+        keys.extend(f"cluster_{plan['id']}" for plan in clusterings)
         keys.extend(all_frames[0].get("measures", {}))
         writer = csv.DictWriter(stream, fieldnames=keys, extrasaction="ignore")
         writer.writeheader()
         for frame in all_frames:
             row = {**frame, **frame.get("measures", {})}
             row.update({f"nac_{channel}": frame["nac_channels"][channel] for channel in channel_ids})
+            row.update({f"cluster_{plan['id']}": frame["clusters"][plan["id"]] for plan in clusterings})
             writer.writerow(row)
     atoms = [{"index": a.idx + 1, "name": a.name, "residue": a.residue.idx + 1,
               "resname": a.residue.name, "atomic_number": a.atomic_number} for a in top.atoms]
@@ -1043,6 +1051,7 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
                                        if measures["correlation"] else {})},
               "imaging": config["imaging"], "observables": definitions, "nac_definition": nac,
               "measures": {key: config[key] for key in measure_sections if config.get(key)},
+              "clustering": clustering,
               "sources": sources, "replicas": results,
               "pca": {"model": "pca.json", "components": components,
                       "explained_fraction": pca["explained_fraction"]},

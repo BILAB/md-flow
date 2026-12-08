@@ -920,3 +920,144 @@ def test_real_invalid_optional_sections_fail_explicitly(tmp_path, change, messag
     with pytest.raises(AnalysisError, match=message):
         run_analysis(path, tmp_path / "bad")
     assert json.loads((tmp_path / "bad" / "status.json").read_text())["status"] == "failed"
+
+
+def _clustered(tmp_path):
+    """Two replicas whose ligand stays near its reference position or about 3 A away from it."""
+    from parmed.amber import NetCDFTraj
+    path, config = _synthetic(tmp_path)
+    reference = NetCDFTraj.open_old(str(tmp_path / "reference.nc"))
+    native = np.array(reference.coordinates[0])
+    reference.close()
+    second = json.loads(json.dumps(config["replicas"][0]))
+    second["id"] = "r2"
+    config["replicas"].append(second)
+    for replica, offsets in zip(config["replicas"], ([0, 0.1, 0.2, 3.0], [0.3, 0.4, 3.1, 3.3])):
+        name = f"poses_{replica['id']}.nc"
+        traj = NetCDFTraj.open_new(str(tmp_path / name), 9, box=True)
+        for frame, offset in enumerate(offsets):
+            xyz = native.copy()
+            xyz[4:6, 0] += offset
+            traj.add_coordinates(xyz)
+            traj.add_box([40, 40, 40, 90, 90, 90])
+            traj.add_time(frame * 10)
+        traj.close()
+        replica["trajectories"][0]["path"] = name
+    # atom 2 is 2 A from the ligand at its reference position: only the frame shifted by 3.3 A fails
+    config["nac"]["criteria"] = [{"observable": "distance", "op": "<=", "value": 5.15}]
+    config["clustering"] = [
+        {"id": "pose", "mask": "@5-6", "method": "hierarchical", "linkage": "average", "clusters": 2},
+        {"id": "nac_pose", "mask": "@5-6", "method": "hierarchical", "linkage": "complete", "epsilon": 1.0,
+         "frames": "nac"},
+        {"id": "means", "mask": "@5-6", "method": "kmeans", "clusters": 2},
+        {"id": "density", "mask": "@5-6", "method": "dbscan", "epsilon": 0.15, "min_points": 2},
+        {"id": "refitted", "mask": "@1-6", "method": "hierarchical", "linkage": "average", "clusters": 2,
+         "fit": True, "sieve": 2}]
+    path.write_text(yaml.safe_dump(config))
+    return path, config
+
+
+def test_real_rmsd_clustering_representatives_sampling_and_report(tmp_path):
+    pytest.importorskip("matplotlib")
+    path, _ = _clustered(tmp_path)
+    out = tmp_path / "analysis"
+    result = run_analysis(path, out)
+    frames = json.loads((out / "frames.json").read_text())
+
+    def labels(name):
+        return [frame["clusters"][name] for frame in frames]
+
+    pose = result["clustering"]["pose"]
+    assert labels("pose") == labels("means") == [0, 0, 0, 1, 0, 0, 1, 1]
+    assert [(c["cluster"], c["frames"], c["fraction"], c["by_replica"]) for c in pose["clusters"]] == [
+        (0, 5, 0.625, {"r1": 3, "r2": 2}), (1, 3, 0.375, {"r1": 1, "r2": 2})]
+    # the frames with the smallest summed distance to the others are those shifted by 0.2 and 3.1 A
+    assert [(c["representative"]["replica"], c["representative"]["frame"], c["representative"]["time_ps"])
+            for c in pose["clusters"]] == [("r1", 3, 20.0), ("r2", 3, 20.0)]
+    # mean pairwise distance: shifts of 0 to 0.4 A in steps of 0.1 A, and of 3.0, 3.1 and 3.3 A
+    assert [c["average_distance_A"] for c in pose["clusters"]] == pytest.approx([0.2, 0.2], abs=1e-3)
+    assert pose["atoms"] == 2 and pose["frames_clustered"] == pose["frames_analyzed"] == 8
+    assert "nofit" in pose["cpptraj_command"] and "bestrep cumulative" in pose["cpptraj_command"]
+    assert pose["quality"]["dbi"] == pytest.approx(0.0788, abs=1e-3)
+    assert all(c["silhouette"] > 0.8 for c in pose["clusters"])
+
+    nac_pose = result["clustering"]["nac_pose"]
+    assert labels("nac_pose") == [0, 0, 0, 1, 0, 0, 1, None]
+    assert (nac_pose["frames_clustered"], nac_pose["frames_analyzed"]) == (7, 8)
+    density = result["clustering"]["density"]
+    assert labels("density") == [0, 0, 0, -1, 0, 0, -1, -1]
+    assert density["noise_frames"] == 3 and [c["frames"] for c in density["clusters"]] == [5]
+    assert density["quality"] == {"dbi": None, "psf": None, "ssr_sst": None}
+    refitted = result["clustering"]["refitted"]
+    assert refitted["atoms"] == 6 and sum(c["frames"] for c in refitted["clusters"]) == 8
+    assert "sieve 2 closestcentroid bestrep centroid" in refitted["cpptraj_command"]
+    assert "nofit" not in refitted["cpptraj_command"]
+    header = (out / "frames.csv").read_text().splitlines()[0]
+    assert "cluster_pose,cluster_nac_pose,cluster_means,cluster_density,cluster_refitted" in header
+    assert {"clustering_001/cnum.dat", "clustering_005/summary.dat"} <= set(result["artifact_sha256"])
+
+    manifest = sample_snapshots(out, tmp_path / "poses", method="rmsd", count=2, seed=1, clustering="pose",
+                                nac_only=True)
+    assert [(s["replica"], s["frame"]) for s in manifest["snapshots"]] == [("r1", 3), ("r2", 3)]
+    assert manifest["snapshots"][1]["selection_reason"] == (
+        "NAC-filtered representative frame of RMSD cluster 1 (3 frames) of clustering pose")
+    assert manifest["rmsd_clustering"]["settings"] == {
+        "mask": "@5-6", "method": "hierarchical", "linkage": "average", "clusters": 2, "fit": False, "frames": "all"}
+    assert manifest["rmsd_clustering"]["id"] == "pose" and "clusters" not in manifest["rmsd_clustering"]
+    for arguments, message in [({"method": "rmsd"}, "requires the ID"),
+                               ({"method": "uniform", "clustering": "pose"}, "requires the ID"),
+                               ({"method": "rmsd", "clustering": "absent"}, "No clustering entry"),
+                               ({"method": "rmsd", "clustering": "pose", "count": 3}, "has 2 clusters"),
+                               ({"method": "rmsd", "clustering": "pose", "replicas": ["r1"]}, "omit replicas")]:
+        with pytest.raises(AnalysisError, match=message):
+            sample_snapshots(out, tmp_path / "rejected", **{"count": 2, "seed": 1, **arguments})
+
+    report = write_report(out, tmp_path / "report.html", sampling_dir=tmp_path / "poses")
+    html, markdown = Path(report["html"]).read_text(), Path(report["markdown"]).read_text()
+    for title in ["RMSD clusters: pose", "RMSD clusters over time: density", "RMSD clustering"]:
+        assert title in html and title in markdown
+    assert "| 0 | 5 | 0.625 | 3 | 2 | 0.2 |" in markdown
+    assert "| pose | @5-6 | 2 | method: hierarchical; linkage: average; clusters: 2; fit: false; frames: all |" in markdown
+    assert "7 of 8 analyzed frames (the NAC frames)" in markdown and "3 frames belong to no cluster" in markdown
+    assert Path(report["assets"], "clustering_4.png").is_file()
+
+
+def test_real_rmsd_sampling_requires_nac_representatives(tmp_path):
+    path, config = _clustered(tmp_path)
+    config["nac"]["criteria"][0]["value"] = 3
+    config["clustering"] = config["clustering"][:1]
+    path.write_text(yaml.safe_dump(config))
+    run_analysis(path, tmp_path / "analysis")
+    with pytest.raises(AnalysisError, match="not a NAC frame"):
+        sample_snapshots(tmp_path / "analysis", tmp_path / "poses", method="rmsd", count=2, seed=1,
+                         clustering="pose", nac_only=True)
+
+
+@pytest.mark.parametrize("change,message", [
+    ({"method": "gromos"}, "hierarchical, kmeans or dbscan"),
+    ({"linkage": None}, "hierarchical takes"),
+    ({"clusters": None}, "clusters, epsilon or both"),
+    ({"linkage": "ward"}, "average, complete or single"),
+    ({"method": "kmeans", "linkage": None, "epsilon": 1.0}, "kmeans takes"),
+    ({"method": "kmeans", "linkage": None, "clusters": 1}, "integer >= 2"),
+    ({"method": "dbscan", "linkage": None, "clusters": None, "epsilon": 0.0, "min_points": 2}, "must be positive"),
+    ({"sieve": 1}, "2 or more"), ({"fit": True}, "at least three atoms"), ({"fit": "yes"}, "true or false"),
+    ({"frames": "production"}, "all or nac"), ({"seed": 3}, "unknown"), ({"mask": "@99"}, "@99"),
+    ({"frames": "nac", "no_nac": True}, "requires a nac definition"),
+    ({"frames": "nac", "nac_value": 2.05}, "1 frames selected")])
+def test_real_invalid_clustering_fails_explicitly(tmp_path, change, message):
+    path, config = _clustered(tmp_path)
+    entry = config["clustering"][0]
+    if change.pop("no_nac", False):
+        config.pop("nac")
+    if "nac_value" in change:
+        config["nac"]["criteria"][0]["value"] = change.pop("nac_value")
+    for key, value in change.items():
+        if value is None:
+            entry.pop(key)
+        else:
+            entry[key] = value
+    config["clustering"] = [entry]
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(AnalysisError, match=message):
+        run_analysis(path, tmp_path / "analysis")

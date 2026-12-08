@@ -53,20 +53,25 @@ def cluster_representatives(points: np.ndarray, count: int, seed: int) -> list[i
 
 def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count: int,
                      seed: int, nac_only: bool = False, mask: str | None = None,
-                     replicas: list[str] | None = None) -> dict:
+                     replicas: list[str] | None = None, clustering: str | None = None) -> dict:
     """Extract a new, immutable snapshot set from hashed native source frames.
 
     `uniform` includes evenly spaced eligible frame indices (one frame selects the
     middle index); `cluster` uses shared-PC k-means representatives. `nac_only`
-    filters either method without changing the requested count. The default atom
-    mask is the explicit `masks.snapshot` from the analysis YAML, including any
-    essential waters. Every snapshot uses the analysis imaging and fit transform.
+    filters either method without changing the requested count. `rmsd` takes the
+    representative frames of the `count` most populated clusters of the analysis
+    `clustering` entry named by `clustering`; with `nac_only` every representative
+    must be a NAC frame. The default atom mask is the explicit `masks.snapshot`
+    from the analysis YAML, including any essential waters. Every snapshot uses
+    the analysis imaging and fit transform.
     """
     analysis_dir = Path(analysis_dir).resolve()
     _integer(count, "count")
     _integer(seed, "seed", 0)
-    if type(nac_only) is not bool or method not in {"uniform", "cluster"}:
-        raise AnalysisError("Use method=uniform|cluster and a boolean nac_only")
+    if type(nac_only) is not bool or method not in {"uniform", "cluster", "rmsd"}:
+        raise AnalysisError("Use method=uniform|cluster|rmsd and a boolean nac_only")
+    if (method == "rmsd") != (clustering is not None):
+        raise AnalysisError("method=rmsd requires the ID of a clustering entry, and only that method takes one")
     result, frames = load_completed(analysis_dir)
     if nac_only and result.get("nac_definition") is None:
         raise AnalysisError("NAC filtering requested but no NAC definition was analyzed")
@@ -74,16 +79,31 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
     if replicas is not None and (not replicas or len(set(replicas)) != len(replicas)
                                  or not set(replicas).issubset(available)):
         raise AnalysisError("replicas must select unique included replica IDs")
-    eligible = [frame for frame in frames if (replicas is None or frame["replica"] in replicas)
-                and (not nac_only or frame.get("nac") is True)]
-    if len(eligible) < count:
-        raise AnalysisError(f"Requested {count} snapshots but only {len(eligible)} eligible frames exist")
-    if method == "uniform":
-        indices = ([len(eligible) // 2] if count == 1
-                   else np.linspace(0, len(eligible) - 1, count, dtype=int).tolist())
+    clusters = None
+    if method == "rmsd":
+        if replicas is not None:
+            raise AnalysisError("method=rmsd selects among the clusters of all included replicas; omit replicas")
+        if clustering not in result.get("clustering", {}):
+            raise AnalysisError(f"No clustering entry {clustering!r} in the analysis")
+        clusters = sorted(result["clustering"][clustering]["clusters"],
+                          key=lambda item: (-item["frames"], item["cluster"]))
+        if len(clusters) < count:
+            raise AnalysisError(f"Requested {count} snapshots but clustering {clustering!r} has {len(clusters)} clusters")
+        clusters = clusters[:count]
+        chosen = [frames[item["representative"]["index"] - 1] for item in clusters]
+        if nac_only and not all(frame.get("nac") is True for frame in chosen):
+            raise AnalysisError("A cluster representative is not a NAC frame; cluster the NAC frames (frames: nac)")
     else:
-        indices = cluster_representatives(np.array([f["pc"] for f in eligible]), count, seed)
-    chosen = [eligible[index] for index in indices]
+        eligible = [frame for frame in frames if (replicas is None or frame["replica"] in replicas)
+                    and (not nac_only or frame.get("nac") is True)]
+        if len(eligible) < count:
+            raise AnalysisError(f"Requested {count} snapshots but only {len(eligible)} eligible frames exist")
+        if method == "uniform":
+            indices = ([len(eligible) // 2] if count == 1
+                       else np.linspace(0, len(eligible) - 1, count, dtype=int).tolist())
+        else:
+            indices = cluster_representatives(np.array([f["pc"] for f in eligible]), count, seed)
+        chosen = [eligible[index] for index in indices]
     identities = {(f["source"], f["frame"]) for f in chosen}
     if len(identities) != count:
         raise AnalysisError("Snapshot selection contains duplicate source frames")
@@ -133,6 +153,9 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
                     "coordinate_processing": "cpptraj autoimage then common-reference fit; no mode displacements",
                     "cluster_basis": {**result["pca"], "sha256": file_hash(analysis_dir / "pca.json")}
                     if method == "cluster" else None,
+                    "rmsd_clustering": {"id": clustering,
+                                        **{key: value for key, value in result["clustering"][clustering].items()
+                                           if key != "clusters"}} if method == "rmsd" else None,
                     "snapshots": []}
         imaging = result["imaging"]
         image_command = f"autoimage anchor {imaging['anchor_mask']} origin"
@@ -160,7 +183,10 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
                            "method": method, "seed": seed, "nac": frame.get("nac"),
                            "selection_reason": ("NAC-filtered " if nac_only else "") +
                            ("uniform native-frame index" if method == "uniform" else
-                            "real frame nearest seeded k-means centroid in shared PC space"),
+                            "real frame nearest seeded k-means centroid in shared PC space"
+                            if method == "cluster" else
+                            f"representative frame of RMSD cluster {clusters[index - 1]['cluster']} "
+                            f"({clusters[index - 1]['frames']} frames) of clustering {clustering}"),
                            "coordinates": f"{directory.name}/structure.rst7",
                            "pdb": f"{directory.name}/structure.pdb",
                            "coordinate_sha256": file_hash(directory / "structure.rst7"),
