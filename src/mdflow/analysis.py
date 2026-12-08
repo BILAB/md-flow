@@ -84,6 +84,27 @@ def load_topology(path: Path):
     return top
 
 
+def subset_topology(topology, mask: str):
+    """The atoms of ``mask`` as a topology whose Lennard-Jones tables fit its atom types.
+
+    A parmed slice keeps the tables of the full topology. When the slice loses the
+    atom type with the highest index, its type count shrinks and the tables no
+    longer fit it, so the written file cannot be read back. The tables are cut
+    down to the remaining types here.
+    """
+    part = topology[mask]
+    kept, full = part.ptr("ntypes"), topology.ptr("ntypes")
+    if kept != full:
+        index = topology.parm_data["NONBONDED_PARM_INDEX"]
+        pairs = [index[full * i + j] - 1 for i in range(kept) for j in range(i + 1)]
+        if min(pairs) < 0:
+            raise AnalysisError("A topology with 10-12 hydrogen-bond terms cannot be reduced to a selection")
+        for key in ("LENNARD_JONES_ACOEF", "LENNARD_JONES_BCOEF", "LENNARD_JONES_CCOEF"):
+            if key in topology.parm_data:
+                part.parm_data[key] = [topology.parm_data[key][pair] for pair in pairs]
+    return part
+
+
 def atom_indices(topology, mask: str) -> list[int]:
     # No whitespace, quoting or command delimiters can reach cpptraj's parser.
     if not isinstance(mask, str) or not re.fullmatch(r"[A-Za-z0-9_:@!&|=+*?(),.%/\-]+", mask):
@@ -705,6 +726,9 @@ def across_replicas(replicas: list[dict], definitions: list[dict], mmpbsa: dict)
         for channel in included[0]["nac"].get("channels", {}):
             add(f"nac.channels.{channel}", {rep["id"]: rep["nac"]["channels"][channel]["fraction"]
                                             for rep in included}, "fraction of frames")
+        for variant in included[0].get("nac_variants", {}):
+            add(f"nac_variants.{variant}", {rep["id"]: rep["nac_variants"][variant]["fraction"]
+                                            for rep in included}, "fraction of frames")
     for name in (included[0].get("measures", {}) if included else {}):
         add(f"measures.{name}", {rep["id"]: rep["measures"][name]["mean"] for rep in included},
             included[0]["measures"][name]["unit"])
@@ -839,6 +863,8 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
     from .measures import SECTIONS as measure_sections
     from .measures import collect_measures, fitted_commands, measure_commands, plan_measures
     from .clustering import plan_clustering, replica_commands, run_clustering
+    from .distributions import plan_distributions, run_distributions
+    from .nac_statistics import nac_statistics, plan_statistics, plan_temperature, plan_variants, variant_hits
     definitions = plan_observables(config.get("observables", []), top)
     ids = {observation["id"] for observation in definitions}
     periodic = {f"observables.{obs['id']}" for obs in definitions if obs["kind"] == "dihedral"}
@@ -848,6 +874,12 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
         if type(nac.get("occurrence")) is not bool:
             raise AnalysisError("nac.occurrence must explicitly be true or false")
         evaluate_nac({name: np.zeros(0) for name in ids}, nac)
+    variants = plan_variants(config, ids, nac)
+    statistics = plan_statistics(config, nac)
+    distributions = plan_distributions(config, definitions)
+    temperature = plan_temperature(config)
+    nac_hits = {name: {} for name in (["nac"] if nac is not None else []) + [item["id"] for item in variants]}
+    nac_times = {}
     clusterings = plan_clustering(config, top, nac is not None)
     replicas = config.get("replicas")
     if not isinstance(replicas, list) or not replicas:
@@ -999,6 +1031,17 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
                         "blocks": block_summary(values.astype(float), block_size)["blocks"]}
                     for frame, hit in zip(frames, values):
                         frame.setdefault("nac_channels", {})[channel] = bool(hit)
+            nac_hits["nac"][rep_id] = hits
+            nac_times[rep_id] = np.array([frame["time_ps"] for frame in frames])
+        for variant in variants:
+            hits = variant_hits(observations, variant)
+            series[f"nac_variants.{variant['id']}"] = hits.astype(float)
+            for frame, hit in zip(frames, hits):
+                frame.setdefault("nac_variants", {})[variant["id"]] = bool(hit)
+            summary.setdefault("nac_variants", {})[variant["id"]] = {
+                "count": int(hits.sum()), "denominator": n, "fraction": float(hits.mean()),
+                "blocks": block_summary(hits.astype(float), block_size)["blocks"]}
+            nac_hits[variant["id"]][rep_id] = hits
         summary["correlated_error"] = {name: correlated_error(values, periodic=name in periodic)
                                        for name, values in series.items()}
         xyz = _coordinates(directory / "pca.nc")
@@ -1021,12 +1064,23 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
         clusterings, out, executable, top,
         [(rep["id"], rep["data_dir"], rep["frames"]) for rep in results if rep["status"] == "included"], all_frames)
     artifacts += cluster_files
+    population = None
+    if statistics is not None:
+        included = [rep for rep in results if rep["status"] == "included"]
+        population = nac_statistics(
+            statistics, temperature, nac_hits, nac_times,
+            {name: {rep["id"]: rep["correlated_error"]["nac" if name == "nac" else f"nac_variants.{name}"]
+                    .get("statistical_inefficiency") for rep in included} for name in nac_hits}, out)
+        artifacts.append(population["visits_file"])
+    distribution, distribution_files = run_distributions(distributions, all_frames, temperature, out)
+    artifacts += distribution_files
     _json(out / "frames.json", all_frames)
     with (out / "frames.csv").open("w", newline="", encoding="utf-8") as stream:
         keys = ["case", "replica", "stage", "source", "frame", "time_ps", "fit_rmsd_A",
                 "protein_rmsd_A", "substrate_rmsd_A", "nac"]
         channel_ids = [channel["id"] for channel in nac["any_of"]] if nac and "any_of" in nac else []
         keys.extend(f"nac_{channel}" for channel in channel_ids)
+        keys.extend(f"nac_variant_{variant['id']}" for variant in variants)
         keys.extend(f"cluster_{plan['id']}" for plan in clusterings)
         keys.extend(all_frames[0].get("measures", {}))
         writer = csv.DictWriter(stream, fieldnames=keys, extrasaction="ignore")
@@ -1034,6 +1088,7 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
         for frame in all_frames:
             row = {**frame, **frame.get("measures", {})}
             row.update({f"nac_{channel}": frame["nac_channels"][channel] for channel in channel_ids})
+            row.update({f"nac_variant_{name}": hit for name, hit in frame.get("nac_variants", {}).items()})
             row.update({f"cluster_{plan['id']}": frame["clusters"][plan["id"]] for plan in clusterings})
             writer.writerow(row)
     atoms = [{"index": a.idx + 1, "name": a.name, "residue": a.residue.idx + 1,
@@ -1050,6 +1105,7 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
                                     **({"correlation": measures["correlation"]["atom_indices"]}
                                        if measures["correlation"] else {})},
               "imaging": config["imaging"], "observables": definitions, "nac_definition": nac,
+              "nac_variants": variants, "nac_statistics": population, "distributions": distribution,
               "measures": {key: config[key] for key in measure_sections if config.get(key)},
               "clustering": clustering,
               "sources": sources, "replicas": results,
@@ -1058,7 +1114,10 @@ def _analyze(config: dict, config_path: Path, out: Path) -> dict:
               "mmpbsa": mmpbsa,
               "across_replicas": across_replicas(results, definitions, mmpbsa),
               "limits": ["Block summaries are descriptive; statistical independence is not established.",
-                         "No confidence intervals or convergence claims are inferred.",
+                         "No confidence intervals or convergence claims are inferred."
+                         if population is None else
+                         "The NAC interval resamples time blocks; it holds only when a block is much longer "
+                         "than the correlation time of the NAC series. No convergence claim is inferred.",
                          "AMBER coordinates rely on the declared topology atom order.",
                          "Within-replica standard errors assume a stationary series much longer "
                          "than its correlation time.",

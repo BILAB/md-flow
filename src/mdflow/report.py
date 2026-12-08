@@ -34,6 +34,8 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_agg import FigureCanvasAgg
         from matplotlib.colors import LinearSegmentedColormap
+        from matplotlib.lines import Line2D
+        from matplotlib.patheffects import Normal, Stroke
         from matplotlib.ticker import FuncFormatter, MaxNLocator
     except ImportError as exc:
         raise AnalysisError("Report figures require matplotlib>=3.6; install the report extra") from exc
@@ -118,6 +120,45 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
              else "Configured geometry fractions by replica",
              "Exact configured geometry boundaries; overlapping channel hits count once per frame. "
              "No confidence interval or independent-frame assumption.", False)
+    for index, (name, entry) in enumerate(result.get("distributions", {}).items()):
+        with (analysis_dir / entry["file"]).open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        counts = np.array([float(row["frames"]) for row in rows]).reshape(entry["bins"])
+        energy = np.array([float(row["free_energy_kcal_mol"] or "nan") for row in rows]).reshape(entry["bins"])
+        edges = [np.linspace(*entry[f"{axis}_range"], bins + 1) for axis, bins in zip("xy", entry["bins"])]
+        lines = _criteria_lines(result, entry["x"], entry["y"])
+        ramp = ["#d3e2ea", "#256b8b", "#0e2f3d"]  # one hue; the darkest bins hold the most frames in both panels
+        fig = Figure(figsize=(8, 3.9), constrained_layout=True)
+        FigureCanvasAgg(fig)
+        axes = fig.subplots(1, 2, sharey=True)
+        for ax, grid, label, colors in zip(
+                axes, (np.where(counts > 0, counts / entry["frames"], np.nan), energy),
+                ("Fraction of analyzed frames", "−RT ln(P / P$_\\mathrm{max}$) (kcal/mol)"), (ramp, ramp[::-1])):
+            style(ax, f"{entry['x']} ({entry['units'][0]})",
+                  f"{entry['y']} ({entry['units'][1]})" if ax is axes[0] else "")
+            ax.grid(False)
+            mesh = ax.pcolormesh(edges[0], edges[1], grid.T, shading="flat", vmin=0,
+                                 cmap=LinearSegmentedColormap.from_list("population", colors))
+            fig.colorbar(mesh, ax=ax, shrink=0.85).set_label(label)
+            for (horizontal, value), variant in lines.items():
+                (ax.axhline if horizontal else ax.axvline)(
+                    value, color="#1a1a1a", linewidth=1.5, linestyle="--" if variant else "-",
+                    path_effects=[Stroke(linewidth=3.5, foreground="white"), Normal()])
+            ax.set_xlim(*entry["x_range"])
+            ax.set_ylim(*entry["y_range"])
+        kinds = sorted(set(lines.values()))
+        if kinds:
+            fig.get_layout_engine().set(rect=(0, 0, 1, 0.93))  # room for the legend above both panels
+            fig.legend([Line2D([], [], color="#1a1a1a", linewidth=1.5, linestyle="--" if variant else "-")
+                        for variant in kinds],
+                       ["NAC variant criterion" if variant else "NAC criterion" for variant in kinds],
+                       loc="upper left", bbox_to_anchor=(0.07, 1.0), ncols=2, frameon=False)
+        save(fig, axes[0], f"distribution_{index}", f"Joint distribution: {name}",
+             f"Frames of all included replicas in {entry['bins'][0]} × {entry['bins'][1]} bins. Left: fraction of "
+             f"the analyzed frames in each bin. Right: free energy relative to the most populated bin at "
+             f"{entry['temperature_K']:g} K. Bins without frames are blank."
+             + (f" {entry['frames_outside']} frames lie outside the plotted ranges."
+                if entry["frames_outside"] else ""), False)
     for index, (name, entry) in enumerate(result.get("clustering", {}).items()):
         rows = [item["cluster"] for item in entry["clusters"][:10]] + ([-1] if entry["noise_frames"] else [])
         fig, ax = figure(f"clustering_{index}", "Time (ns)", "Cluster")
@@ -239,6 +280,28 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
     return plots
 
 
+def _criteria_text(definition: dict) -> str:
+    def conjunction(criteria):
+        return " and ".join(f"{c['observable']} {c['op']} {c['value']}" for c in criteria)
+    if "criteria" in definition:
+        return conjunction(definition["criteria"])
+    return " or ".join(f"{channel['id']}: ({conjunction(channel['criteria'])})" for channel in definition["any_of"])
+
+
+def _criteria_lines(result: dict, x: str, y: str) -> dict[tuple[bool, float], bool]:
+    """NAC boundaries on two observables: (on the y axis, value) -> belongs to a variant only."""
+    lines = {}
+    definitions = ([(result["nac_definition"], False)] if result.get("nac_definition") else []) + [
+        (variant, True) for variant in result.get("nac_variants", [])]
+    for definition, variant in definitions:
+        groups = ([definition["criteria"]] if "criteria" in definition
+                  else [channel["criteria"] for channel in definition["any_of"]])
+        for criterion in (c for criteria in groups for c in criteria):
+            if criterion["observable"] in (x, y):
+                lines.setdefault((criterion["observable"] == y, float(criterion["value"])), variant)
+    return lines
+
+
 def _tables(result: dict) -> dict[str, list[dict]]:
     """Summary tables by report section; every number is copied from result.json."""
     tables = {"structure": [], "energy": [], "methods": [], "supplement": []}
@@ -284,6 +347,47 @@ def _tables(result: dict) -> dict[str, list[dict]]:
                     "columns": ["Bridged residues", *names],
                     "rows": [[label, *[_format(values.get(rep, 0.0), 3) for rep in names]]
                              for label, values in ranked]})
+    population = result.get("nac_statistics")
+    if population:
+        settings = population["settings"]
+        rows, visit_rows = [], []
+        for name, item in population["definitions"].items():
+            if item["count"]:
+                low, high = item["free_energy_interval_kcal_mol"]
+                energy = [_format(item["free_energy_kcal_mol"], 3),
+                          f"{_format(low, 3)} to {_format(high, 3)}" if high is not None else f"≥ {_format(low, 3)}"]
+            else:
+                energy = [f"> {_format(item['free_energy_limit_kcal_mol'], 3)}", "—"]
+            inefficiency = [value for value in item["statistical_inefficiency_frames"].values() if value is not None]
+            rows.append([name, f"{item['count']} / {item['frames']}", _format(item["fraction"], 3),
+                         f"{_format(item['interval'][0], 3)} to {_format(item['interval'][1], 3)}", *energy,
+                         str(item["blocks"]), _format(max(inefficiency), 3) if inefficiency else "—"])
+            for replica, visit in item["visits"].items():
+                visit_rows.append([name, replica] + (
+                    [str(visit[key]) for key in ("visits", "entries", "exits")]
+                    + [_format(visit[key], 4) for key in ("mean_dwell_ps", "median_dwell_ps", "max_dwell_ps")]
+                    + [str(visit["censored_visits"])] if visit["status"] == "estimated"
+                    else [visit["reason"], "—", "—", "—", "—", "—", "—"]))
+        percent = f"{100 * settings['confidence']:g}%"
+        tables["structure"].append({
+            "title": "NAC population",
+            "caption": f"Frames of the included replicas pooled. The {percent} interval resamples the blocks of "
+                       f"{settings['block_frames']} frames with replacement {settings['resamples']} times "
+                       f"(seed {settings['seed']}). −RT ln p at {population['temperature_K']:g} K is the free "
+                       "energy of forming the NAC relative to all analyzed frames; where no NAC frame was found, "
+                       "the table gives −RT ln(1/frames), the largest value this number of frames can resolve. "
+                       "The interval holds only when a block is much longer "
+                       "than g, the statistical inefficiency of the NAC series in frames; the largest g of the "
+                       "replicas is listed.",
+            "columns": ["Definition", "Hits / frames", "Fraction p", f"{percent} interval", "−RT ln p (kcal/mol)",
+                        f"{percent} interval (kcal/mol)", "Blocks", "g (frames)"], "rows": rows})
+        tables["structure"].append({
+            "title": "NAC visits",
+            "caption": "A visit is a run of consecutive NAC frames and lasts its number of frames times the frame "
+                       "spacing. Entries and exits count the crossings of the NAC boundary. A censored visit "
+                       "touches the first or last analyzed frame, so its full length is unknown.",
+            "columns": ["Definition", "Replica", "Visits", "Entries", "Exits", "Mean dwell (ps)",
+                        "Median dwell (ps)", "Longest dwell (ps)", "Censored"], "rows": visit_rows})
     for name, entry in result.get("clustering", {}).items():
         shown = entry["clusters"][:10]
         ids = list(shown[0]["by_replica"])
@@ -348,6 +452,12 @@ def _tables(result: dict) -> dict[str, list[dict]]:
         tables["methods"].append({"title": "Optional measurements",
                                   "caption": "Selections and cutoffs as configured; distances in Å, angles in degrees.",
                                   "columns": ["Measurement", "ID", "Settings"], "rows": rows})
+    rows = [[variant["id"], _criteria_text(variant), variant["source"]] for variant in result.get("nac_variants", [])]
+    if rows:
+        tables["methods"].append({
+            "title": "NAC variants",
+            "caption": "Definitions applied to the same frames as the NAC criteria above.",
+            "columns": ["ID", "Criteria", "Source"], "rows": rows})
     rows = [[name, entry["settings"]["mask"], str(entry["atoms"]),
              "; ".join(f"{key}: {str(value).lower() if isinstance(value, bool) else value}"
                        for key, value in entry["settings"].items() if key != "mask"),

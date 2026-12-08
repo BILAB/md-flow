@@ -1,6 +1,7 @@
 """Independent numerical controls plus actual cpptraj coordinate/extraction checks."""
 from __future__ import annotations
 
+import itertools
 import json
 import os
 from pathlib import Path
@@ -11,8 +12,9 @@ import pytest
 import yaml
 
 from mdflow.analysis import (AnalysisError, _reference_coords, block_summary, common_pca,
-                             evaluate_nac, parse_mmpbsa, run_analysis, run_cpptraj)
-from mdflow.sampling import cluster_representatives, sample_snapshots
+                             evaluate_nac, load_topology, parse_mmpbsa, run_analysis, run_cpptraj)
+from mdflow.nac_statistics import GAS_CONSTANT, block_bootstrap, visits
+from mdflow.sampling import cluster_representatives, sample_snapshots, spread_representatives
 from mdflow.report import write_report
 
 
@@ -922,18 +924,16 @@ def test_real_invalid_optional_sections_fail_explicitly(tmp_path, change, messag
     assert json.loads((tmp_path / "bad" / "status.json").read_text())["status"] == "failed"
 
 
-def _clustered(tmp_path):
-    """Two replicas whose ligand stays near its reference position or about 3 A away from it."""
+def _two_replicas(tmp_path, first, second):
+    """The synthetic system as replicas r1 and r2, the ligand shifted along x by the given offsets (A)."""
     from parmed.amber import NetCDFTraj
     path, config = _synthetic(tmp_path)
     reference = NetCDFTraj.open_old(str(tmp_path / "reference.nc"))
     native = np.array(reference.coordinates[0])
     reference.close()
-    second = json.loads(json.dumps(config["replicas"][0]))
-    second["id"] = "r2"
-    config["replicas"].append(second)
-    for replica, offsets in zip(config["replicas"], ([0, 0.1, 0.2, 3.0], [0.3, 0.4, 3.1, 3.3])):
-        name = f"poses_{replica['id']}.nc"
+    config["replicas"].append({**json.loads(json.dumps(config["replicas"][0])), "id": "r2"})
+    for replica, offsets in zip(config["replicas"], (first, second)):
+        name = f"shifted_{replica['id']}.nc"
         traj = NetCDFTraj.open_new(str(tmp_path / name), 9, box=True)
         for frame, offset in enumerate(offsets):
             xyz = native.copy()
@@ -942,7 +942,13 @@ def _clustered(tmp_path):
             traj.add_box([40, 40, 40, 90, 90, 90])
             traj.add_time(frame * 10)
         traj.close()
-        replica["trajectories"][0]["path"] = name
+        replica["trajectories"][0].update({"path": name, "end": len(offsets)})
+    return path, config
+
+
+def _clustered(tmp_path):
+    """Two replicas whose ligand stays near its reference position or about 3 A away from it."""
+    path, config = _two_replicas(tmp_path, [0, 0.1, 0.2, 3.0], [0.3, 0.4, 3.1, 3.3])
     # atom 2 is 2 A from the ligand at its reference position: only the frame shifted by 3.3 A fails
     config["nac"]["criteria"] = [{"observable": "distance", "op": "<=", "value": 5.15}]
     config["clustering"] = [
@@ -1061,3 +1067,305 @@ def test_real_invalid_clustering_fails_explicitly(tmp_path, change, message):
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(AnalysisError, match=message):
         run_analysis(path, tmp_path / "analysis")
+
+
+def _population(tmp_path):
+    """Two replicas of eight frames; the observable ``distance`` is 2 A plus the ligand shift."""
+    path, config = _two_replicas(tmp_path, [0, 0, 1, 2, 0, 0, 0, 2], [2, 1, 0, 2, 2, 2, 1, 2])
+    config["observables"].append({"id": "second", "kind": "distance", "atoms": ["@4", "@6"]})
+    config["nac"]["criteria"] = [{"observable": "distance", "op": "<=", "value": 2.5}]
+    config["nac_variants"] = [
+        {"id": "wide", "source": "synthetic control",
+         "criteria": [{"observable": "distance", "op": "<=", "value": 3.5}]},
+        {"id": "never", "source": "synthetic control",
+         "any_of": [{"id": "close", "criteria": [{"observable": "distance", "op": "<=", "value": 1}]}]}]
+    config["nac_statistics"] = {"block_frames": 4, "resamples": 20000, "seed": 7, "confidence": 0.9}
+    config["temperature_K"] = 300
+    config["distributions"] = [{"id": "approach", "x": "distance", "y": "second", "bins": [3, 2],
+                                "x_range": [1.5, 4.5]}]
+    path.write_text(yaml.safe_dump(config))
+    return path, config
+
+
+def test_nac_visits_and_block_bootstrap():
+    hits = np.array([1, 1, 0, 0, 1, 1, 1, 0], dtype=bool)
+    summary, runs = visits(hits, np.arange(8) * 10.0)
+    assert summary == {"status": "estimated", "frame_step_ps": 10.0, "visits": 2, "entries": 1, "exits": 2,
+                       "censored_visits": 1, "mean_dwell_ps": 25.0, "median_dwell_ps": 25.0, "max_dwell_ps": 30.0}
+    assert runs == [{"start_time_ps": 0.0, "end_time_ps": 10.0, "frames": 2, "dwell_ps": 20.0, "censored": True},
+                    {"start_time_ps": 40.0, "end_time_ps": 60.0, "frames": 3, "dwell_ps": 30.0, "censored": False}]
+    empty, runs = visits(np.zeros(8, dtype=bool), np.arange(8) * 10.0)
+    assert (empty["visits"], empty["entries"], empty["mean_dwell_ps"], runs) == (0, 0, None, [])
+    assert visits(hits, np.array([0, 10, 20, 30, 40, 50, 60, 80.0]))[0]["status"] == "not_estimated"
+    # every block holds the same fraction, so every resample gives that fraction
+    constant = block_bootstrap([np.tile([1.0, 0.0], 6)], 4, 200, 1, 0.95)
+    assert constant == {"blocks": 3, "interval": [0.5, 0.5]}
+    # blocks of 4, 4 and 2 frames with 4, 0 and 2 hits: a resample of three blocks is weighted by their frames
+    weighted = block_bootstrap([np.array([1.0] * 4 + [0.0] * 4 + [1.0] * 2)], 4, 5000, 3, 0.99)
+    assert weighted["blocks"] == 3 and weighted["interval"] == [0.0, 1.0]
+    assert block_bootstrap([np.ones(8)], 4, 100, 5, 0.9) == block_bootstrap([np.ones(8)], 4, 100, 5, 0.9)
+    with pytest.raises(AnalysisError, match="at least two blocks"):
+        block_bootstrap([np.ones(4)], 4, 100, 1, 0.9)
+
+
+def test_spread_representatives_cover_the_ranks():
+    values = np.column_stack([np.arange(5.0), 10 * np.arange(5.0)])
+    # rank fractions 0.1 to 0.9 in both columns: the median frame, then the two ends
+    assert spread_representatives(values, 3) == [2, 0, 4]
+    # a tie shares the mean rank: 0.25, 0.25 and 0.8333; the nearest to 0.5 comes first
+    assert spread_representatives(np.array([[1.0], [1.0], [7.0]]), 2) == [0, 2]
+    with pytest.raises(AnalysisError, match="only 5 eligible"):
+        spread_representatives(values, 6)
+
+
+def test_real_nac_variants_population_distribution_and_sampling(tmp_path):
+    pytest.importorskip("matplotlib")
+    path, _ = _population(tmp_path)
+    out = tmp_path / "analysis"
+    result = run_analysis(path, out)
+    first, second = result["replicas"]
+    frames = json.loads((out / "frames.json").read_text())
+    assert (first["nac"]["count"], second["nac"]["count"]) == (5, 1)
+    assert {name: item["count"] for name, item in first["nac_variants"].items()} == {"wide": 6, "never": 0}
+    assert second["nac_variants"]["wide"]["fraction"] == 0.375
+    assert frames[2]["nac"] is False and frames[2]["nac_variants"] == {"wide": True, "never": False}
+    assert "nac_variant_wide,nac_variant_never" in (out / "frames.csv").read_text().splitlines()[0]
+    assert result["across_replicas"]["quantities"]["nac_variants.wide"]["mean"] == 0.5625
+    assert "nac_variants.wide" in first["correlated_error"]
+
+    rt = GAS_CONSTANT * 300
+    population = result["nac_statistics"]["definitions"]
+    nac, wide, never = population["nac"], population["wide"], population["never"]
+    assert (nac["count"], nac["frames"], nac["fraction"], nac["blocks"]) == (6, 16, 0.375, 4)
+    assert nac["free_energy_kcal_mol"] == pytest.approx(-rt * np.log(0.375))
+    # the blocks hold the fractions 0.5, 0.75, 0.25 and 0; all 256 resamples of four are equally likely
+    exact = [np.mean(draw) for draw in itertools.product([0.5, 0.75, 0.25, 0.0], repeat=4)]
+    low, high = nac["interval"]
+    assert low == pytest.approx(np.quantile(exact, 0.05), abs=0.063)
+    assert high == pytest.approx(np.quantile(exact, 0.95), abs=0.063)
+    assert 0 < low < 0.375 < high
+    assert nac["free_energy_interval_kcal_mol"] == pytest.approx([-rt * np.log(high), -rt * np.log(low)])
+    assert (wide["count"], wide["fraction"]) == (9, 0.5625)
+    assert (never["count"], never["interval"], never["free_energy_kcal_mol"]) == (0, [0.0, 0.0], None)
+    assert never["free_energy_interval_kcal_mol"] is None
+    assert never["free_energy_limit_kcal_mol"] == pytest.approx(rt * np.log(16))
+    assert never["statistical_inefficiency_frames"] == {"r1": None, "r2": None}
+    assert nac["statistical_inefficiency_frames"]["r1"] >= 1
+    assert nac["visits"]["r1"] == {"status": "estimated", "frame_step_ps": 10.0, "visits": 2, "entries": 1,
+                                   "exits": 2, "censored_visits": 1, "mean_dwell_ps": 25.0,
+                                   "median_dwell_ps": 25.0, "max_dwell_ps": 30.0}
+    assert [nac["visits"]["r2"][key] for key in ("visits", "entries", "exits", "max_dwell_ps")] == [1, 1, 1, 10.0]
+    assert [wide["visits"]["r2"][key] for key in ("visits", "entries", "mean_dwell_ps", "max_dwell_ps")] == [
+        2, 2, 15.0, 20.0]
+    rows = (out / "nac_visits.csv").read_text().splitlines()
+    assert len(rows) == 8 and rows[1] == "nac,r1,0.0,10.0,2,20.0,True"
+    assert any("resamples time blocks" in limit for limit in result["limits"])
+
+    approach = result["distributions"]["approach"]
+    assert (approach["frames"], approach["frames_outside"], approach["occupied_bins"]) == (16, 0, 3)
+    assert approach["most_populated_bin"]["x"] == [3.5, 4.5] and approach["most_populated_bin"]["frames"] == 7
+    assert approach["y_range"] == pytest.approx([np.sqrt(29), np.sqrt(53)], abs=1e-4)
+    table = np.loadtxt(out / approach["file"], delimiter=",", skiprows=1, usecols=(4, 5))
+    assert table[:, 0].tolist() == [6, 0, 3, 0, 0, 7] and table[0, 1] == 0.375
+    cells = [row.split(",")[6] for row in (out / approach["file"]).read_text().splitlines()[1:]]
+    assert cells[1] == "" and float(cells[5]) == 0.0
+    assert float(cells[0]) == pytest.approx(-rt * np.log(6 / 7))
+    assert {"nac_visits.csv", approach["file"]} <= set(result["artifact_sha256"])
+
+    def picked(name, **arguments):
+        manifest = sample_snapshots(out, tmp_path / name, **{"count": 2, "seed": 1, **arguments})
+        return [(snapshot["replica"], snapshot["frame"]) for snapshot in manifest["snapshots"]], manifest
+
+    each, manifest = picked("each", method="uniform", per_replica=True)
+    assert each == [("r1", 1), ("r1", 8), ("r2", 1), ("r2", 8)] and manifest["per_replica"] is True
+    # ranks: 2 A (six frames) 0.1875, 3 A (three) 0.46875, 4 A (seven) 0.78125
+    spread, manifest = picked("spread", method="spread", count=3, observables=["distance"])
+    assert spread == [("r1", 3), ("r1", 4), ("r1", 1)] and manifest["observables"] == ["distance"]
+    assert manifest["snapshots"][0]["selection_reason"] == "frame nearest the median of distance in rank space"
+    assert "farthest in the rank space of distance" in manifest["snapshots"][2]["selection_reason"]
+    assert picked("nac_each", method="spread", count=1, observables=["distance", "second"], per_replica=True,
+                  nac_only=True)[0] == [("r1", 1), ("r2", 3)]
+    for arguments, message in [({"method": "uniform", "per_replica": True, "nac_only": True}, "in replica r2"),
+                               ({"method": "spread"}, "requires observable IDs"),
+                               ({"method": "uniform", "observables": ["distance"]}, "requires observable IDs"),
+                               ({"method": "spread", "observables": ["absent"]}, "unique observable IDs"),
+                               ({"method": "uniform", "closest_waters": 1}, "given together")]:
+        with pytest.raises(AnalysisError, match=message):
+            picked("rejected", **arguments)
+
+    report = write_report(out, tmp_path / "report.html")
+    html, markdown = Path(report["html"]).read_text(), Path(report["markdown"]).read_text()
+    for title in ["NAC population", "NAC visits", "NAC variants", "Joint distribution: approach"]:
+        assert title in html and title in markdown
+    assert "| nac | 6 / 16 | 0.375 |" in markdown and "| never | 0 / 16 | 0 | 0 to 0 | &gt; 1.65 | — |" in markdown
+    assert "| nac | r1 | 2 | 1 | 2 | 25 | 25 | 30 | 1 |" in markdown
+    assert "| never | close: (distance &lt;= 1) | synthetic control |" in markdown
+    assert "| nac_variants.wide | fraction of frames | 2 | 0.5625 |" in markdown
+    assert Path(report["assets"], "distribution_0.png").is_file()
+
+
+@pytest.mark.parametrize("change,message", [
+    ("no_nac", "define nac"), ("variant_named_nac", "other than nac"), ("variant_key", "takes id, source"),
+    ("variant_source", "nac.source"), ("variant_observable", "Unknown NAC observable"),
+    ("variant_channel", "share the frames.csv column"),
+    ("statistics_key", "takes exactly"), ("restrained", "occurrence: true"),
+    ("confidence", "between 0 and 1"), ("no_temperature", "set temperature_K"),
+    ("temperature", "must be positive"), ("same_axes", "two different observable IDs"),
+    ("one_bin_count", "number of bins"), ("single_bin", "integer >= 2"), ("range", "lower < upper"),
+    ("constant", "is constant"), ("outside", "no frame lies inside")])
+def test_real_invalid_population_sections_fail_explicitly(tmp_path, change, message):
+    path, config = _population(tmp_path)
+    variant, distribution = config["nac_variants"][0], config["distributions"][0]
+    if change == "no_nac":
+        config.pop("nac")
+        config.pop("nac_statistics")
+    elif change == "variant_named_nac":
+        variant["id"] = "nac"
+    elif change == "variant_key":
+        variant["occurrence"] = True
+    elif change == "variant_source":
+        variant.pop("source")
+    elif change == "variant_observable":
+        variant["criteria"][0]["observable"] = "absent"
+    elif change == "variant_channel":
+        config["nac"]["any_of"] = [{"id": "variant_wide", "criteria": config["nac"].pop("criteria")}]
+    elif change == "statistics_key":
+        config["nac_statistics"].pop("seed")
+    elif change == "restrained":
+        config["nac"]["occurrence"] = False
+    elif change == "confidence":
+        config["nac_statistics"]["confidence"] = 1
+    elif change == "no_temperature":
+        config.pop("temperature_K")
+    elif change == "temperature":
+        config["temperature_K"] = 0
+    elif change == "same_axes":
+        distribution["y"] = "distance"
+    elif change == "one_bin_count":
+        distribution["bins"] = [3]
+    elif change == "single_bin":
+        distribution["bins"] = [1, 2]
+    elif change == "range":
+        distribution["x_range"] = [4.5, 1.5]
+    elif change == "constant":
+        distribution["y"] = "angle"
+    elif change == "outside":
+        distribution["x_range"] = [10, 11]
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(AnalysisError, match=message):
+        run_analysis(path, tmp_path / "analysis")
+
+
+def _solvated(tmp_path):
+    """Four protein atoms, a two-atom ligand, and four waters with one ion between the second and third.
+
+    Frames 1 to 4 place the water oxygens at the listed positions; the ligand atoms are at x = 5 and 6.
+    """
+    import parmed as pmd
+    from parmed.amber import AmberParm, NetCDFTraj
+    from parmed.topologyobjects import AtomType, Bond, BondType
+    executable = os.environ.get("MDFLOW_TEST_CPPTRAJ") or shutil.which("cpptraj")
+    if not executable:
+        pytest.skip("Real cpptraj check: set MDFLOW_TEST_CPPTRAJ to an AmberTools executable")
+    water = ["O", "H1", "H2"]
+    names = ["CA"] * 4 + ["C1", "C2"] + water * 2 + ["Na+"] + water * 2
+    residues = [("ALA", i + 1) for i in range(4)] + [("LIG", 5)] * 2 + [("WAT", 6)] * 3 + [("WAT", 7)] * 3 + [
+        ("Na+", 8)] + [("WAT", 9)] * 3 + [("WAT", 10)] * 3
+    structure = pmd.Structure()
+    for name, (resname, number) in zip(names, residues):
+        atomic_number = {"H": 1, "C": 6, "O": 8, "N": 11}[name[0]]
+        mass = {1: 1.008, 6: 12.01, 8: 16.0, 11: 22.99}[atomic_number]
+        atom_type = AtomType(f"T{atomic_number}", atomic_number, mass, atomic_number)
+        atom_type.set_lj_params(0.1, 1.5)
+        atom = pmd.Atom(name=name, type=atom_type.name, mass=mass, atomic_number=atomic_number)
+        atom.atom_type = atom_type
+        structure.add_atom(atom, resname, number)
+    bond_type = BondType(100.0, 1.0)
+    structure.bond_types.append(bond_type)
+    oxygens = [6, 9, 13, 16]
+    for a, b in [(0, 1), (1, 2), (2, 3), (4, 5)] + [(o, o + 1) for o in oxygens] + [(o, o + 2) for o in oxygens]:
+        structure.bonds.append(Bond(structure.atoms[a], structure.atoms[b], type=bond_type))
+    structure.box = [40, 40, 40, 90, 90, 90]
+
+    def coordinates(positions):
+        xyz = np.zeros((19, 3))
+        xyz[:6] = [[1, 1, 1], [3, 1, 1], [1, 3, 1], [1, 1, 3], [5, 1, 1], [6, 1, 1]]
+        xyz[12] = [20, 20, 20]
+        for oxygen, position in zip(oxygens, positions):
+            xyz[oxygen:oxygen + 3] = np.array(position) + [[0, 0, 0], [0, 1, 0], [0, 0, 1]]
+        return xyz
+
+    line = [[8, 1, 1], [10, 1, 1], [12, 1, 1], [14, 1, 1]]
+    structure.coordinates = coordinates(line)
+    AmberParm.from_structure(structure).save(str(tmp_path / "complex.parm7"))
+    for name, frames in [("reference.nc", [line]),
+                         ("waters.nc", [line, line[::-1],
+                                        [[-33, 1, 1]] + line[1:],       # the periodic image of x = 7
+                                        [[-18, 20, 20]] + line[1:]])]:  # 2 A from the ion across the box face
+        traj = NetCDFTraj.open_new(str(tmp_path / name), 19, box=True)
+        for index, positions in enumerate(frames):
+            traj.add_coordinates(coordinates(positions))
+            traj.add_box([40, 40, 40, 90, 90, 90])
+            traj.add_time(index * 10)
+        traj.close()
+    config = {"version": 1, "case": "closest waters", "topology": "complex.parm7", "cpptraj": executable,
+              "reference": {"path": "reference.nc", "frame": 1}, "imaging": {"anchor_mask": "@1-4"},
+              "masks": {"fit": "@1-4", "protein_rmsd": "@1-4", "substrate_rmsd": "@5-6", "rmsf": "@5",
+                        "pca": "@5-7", "snapshot": "@1-6"},
+              "replicas": [{"id": "r1", "stage": "pr", "unrestrained": True,
+                            "trajectories": [{"path": "waters.nc", "start": 1, "end": 4, "stride": 1,
+                                              "time_origin_ps": 0, "frame_interval_ps": 10}]}],
+              "observables": [], "block_size_frames": 2, "pca": {"components": 1}}
+    path = tmp_path / "analysis.yaml"
+    path.write_text(yaml.safe_dump(config))
+    return path
+
+
+def test_real_closest_waters_give_every_snapshot_the_same_atoms(tmp_path):
+    out = tmp_path / "analysis"
+    run_analysis(_solvated(tmp_path), out)
+    # a snapshot mask without water and ions drops their atom types; the written topology must read back
+    plain = sample_snapshots(out, tmp_path / "plain", method="uniform", count=1, seed=1)
+    assert plain["snapshots"][0]["atoms"] == 6 and plain["closest_waters"] is None
+    assert load_topology(tmp_path / "plain" / "selected.parm7").ptr("ntypes") == 1
+    site = {"method": "uniform", "count": 4, "seed": 1, "closest_waters": 2, "closest_to": "@5-6",
+            "water_mask": ":WAT"}
+    manifest = sample_snapshots(out, tmp_path / "waters", **site)
+    kept = [[(water["topology_residue"], water["distance_A"]) for water in snapshot["closest_waters"]]
+            for snapshot in manifest["snapshots"]]
+    # distances from the ligand atom at x = 6; frame 3 holds the first water at x = 7 after imaging
+    assert kept == [[(6, 2.0), (7, 4.0)], [(10, 2.0), (9, 4.0)], [(6, 1.0), (7, 4.0)], [(7, 4.0), (9, 6.0)]]
+    assert [snapshot["atoms"] for snapshot in manifest["snapshots"]] == [12] * 4
+    assert manifest["closest_waters"]["count"] == 2 and manifest["selection_mask"] == "@1-6"
+    mapping = json.loads((tmp_path / "waters" / "atom_mapping.json").read_text())
+    assert [atom["topology_atom"] for atom in mapping["snapshot_002"]] == [*range(1, 7), *range(14, 20)]
+    assert [atom["topology_residue"] for atom in mapping["snapshot_004"][6:]] == [7, 7, 7, 9, 9, 9]
+    # imaging moves the centre of the anchor atoms, (1.5, 1.5, 1.5), to the origin
+    for index, oxygens in enumerate([[8, 10], [10, 8], [7, 10], [10, 12]], 1):
+        xyz = _reference_coords(tmp_path / "waters" / f"snapshot_{index:03d}" / "structure.rst7", 1, 12)
+        np.testing.assert_allclose(xyz[[6, 9], 0] + 1.5, oxygens, atol=1e-4)
+        np.testing.assert_allclose(xyz[4:6, 0] + 1.5, [5, 6], atol=1e-4)
+    from parmed.amber import AmberParm
+    full, part = AmberParm(str(tmp_path / "complex.parm7")), AmberParm(str(tmp_path / "waters" / "selected.parm7"))
+    assert [atom.name for atom in part.atoms] == ["CA", "CA", "CA", "CA", "C1", "C2", "O", "H1", "H2", "O", "H1", "H2"]
+    # the selection drops the ion, the atom type with the highest index: the Lennard-Jones tables shrink with it
+    assert (full.ptr("ntypes"), part.ptr("ntypes"), len(part.parm_data["LENNARD_JONES_ACOEF"])) == (4, 3, 6)
+
+    def coefficient(topology, first, second):
+        types = topology.ptr("ntypes")
+        pair = topology.parm_data["NONBONDED_PARM_INDEX"][types * (first.nb_idx - 1) + second.nb_idx - 1]
+        return topology.parm_data["LENNARD_JONES_ACOEF"][pair - 1]
+
+    for first, second in [(0, 4), (4, 6), (6, 7), (7, 11), (6, 9)]:
+        assert coefficient(part, part.atoms[first], part.atoms[second]) == coefficient(
+            full, full.atoms[first], full.atoms[second])
+    # a water already in the snapshot mask is kept and is no candidate
+    manifest = sample_snapshots(out, tmp_path / "with_first", mask=":1-6", **{**site, "count": 1})
+    assert [water["topology_residue"] for water in manifest["snapshots"][0]["closest_waters"]] == [7, 9]
+    assert manifest["snapshots"][0]["atoms"] == 15
+    for arguments, message in [({"water_mask": ":WAT@O"}, "whole water residues"),
+                               ({"closest_waters": 5}, "offers 4"),
+                               ({"closest_to": "@13"}, "across the periodic boundary"),
+                               ({"mask": "@1-6,13"}, "change the atom order")]:
+        with pytest.raises(AnalysisError, match=message):
+            sample_snapshots(out, tmp_path / f"rejected_{len(message)}", **{**site, **arguments})

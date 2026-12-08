@@ -13,7 +13,7 @@ import re
 
 import numpy as np
 
-from .analysis import AnalysisError, _integer, _number, _table, atom_indices, run_cpptraj
+from .analysis import AnalysisError, _integer, _number, _table, atom_indices, run_cpptraj, subset_topology
 from .measures import _entries, _positive
 
 METHOD_KEYS = {"hierarchical": ({"linkage"}, {"clusters", "epsilon"}),
@@ -117,7 +117,7 @@ def run_clustering(plans: list[dict], out: Path, executable: str, top, replica_d
     for i, plan in enumerate(plans):
         directory = out / f"clustering_{i + 1:03d}"
         directory.mkdir()
-        top[plan["mask"]].save(str(directory / "selected.parm7"), format="amber")
+        subset_topology(top, plan["mask"]).save(str(directory / "selected.parm7"), format="amber")
         inputs = []
         for j, (_, data_dir, _) in enumerate(replica_dirs):
             alias = f"source_{j + 1:03d}.nc"
