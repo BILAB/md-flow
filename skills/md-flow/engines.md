@@ -84,9 +84,8 @@ OpenMM 8.6.1, and with Amber 24 and OpenMM 8.4.0):
 
 - Density, Cα RMSD and a salt-bridge distance agree.
 - With OpenMM the printed temperature is 0.45–0.46 K higher and the potential
-  energy 206–211 kcal/mol (0.29 %) lower. Single points on the same frames differ by
-  3 kcal/mol on average, so the difference comes from the dynamics, not from
-  the energy function.
+  energy 206–211 kcal/mol (0.29 %) lower. Single points on the same frames
+  agree to 3 kcal/mol (0.004 %).
 - Both differences shrink at a 1 fs time step, to 0.18 K and 51 kcal/mol, so
   they come from the two Langevin integrators. At 2 fs the potential energy of
   pmemd is 144 kcal/mol above its 1 fs value, and OpenMM prints a temperature

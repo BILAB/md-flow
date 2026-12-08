@@ -33,24 +33,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `skills/md-flow/engines.md`; optional extras `openmm` and `cupotential`;
   `tests/test_openmm_engine.py` and the sander/OpenMM single-point parity test
   `tests/integration/test_openmm_parity.py`; `docs/validation.md`.
-- **More trajectory analysis** in `mdflow analyze`. Observables: `dihedral`
-  (circular statistics), `distance` between group centres (`center`), and
-  `min_distance` over several atom pairs. Optional sections `hbonds` (occupancy,
-  solute–water bonds and water bridges), `water_sites` (waters in two shells),
-  `radius_of_gyration`, `sasa`, `contacts`, `secondary_structure` and
-  `correlation`. `energy_outputs` adds the temperature, density and energy
-  series of the MD outputs. MM/PBSA parsing keeps the energy terms and reads a
-  per-residue decomposition (`decomp_path`). Results add RMSF per residue, the
-  variance each PCA component explains, a within-replica standard error from the
-  statistical inefficiency, and the mean, SD and standard error across replicas.
-  Both reports show the new tables and figures.
+- **More trajectory analysis** in `mdflow analyze`. `analysis.yaml` accepts
+  the observables `dihedral` (circular statistics), `distance` between group
+  centres (`center`) and `min_distance` over several atom pairs, and the
+  optional sections `hbonds` (occupancy, solute–water bonds and water bridges),
+  `water_sites` (waters in two shells), `radius_of_gyration`, `sasa`,
+  `contacts`, `secondary_structure` and `correlation`. `energy_outputs` adds the
+  temperature, density and energy series of the MD outputs. MM/PBSA parsing
+  keeps the energy terms and reads a per-residue decomposition (`decomp_path`).
+  The results add RMSF per residue, the variance each PCA component explains, a
+  standard error within each replica from the statistical inefficiency, and the
+  mean, SD and standard error across replicas. The HTML and Markdown reports
+  show the new tables and figures.
 - `docs/validation.md`: pmemd against the OpenMM engine over three 10 ns
   replicas each, on two GPU models. Density, Cα RMSD and a salt-bridge distance
   agree; the printed temperature (0.45–0.46 K) and potential energy (0.29 %)
-  differ, and single points on the same frames place the difference in the
-  dynamics, not the energy function. Runs at a 1 fs time step shrink both
-  differences (to 0.18 K and 51 kcal/mol): they come from the two Langevin
-  integrators.
+  differ at 2 fs. Single points on the same frames agree to 0.004 %, and runs at
+  a 1 fs time step shrink both differences (to 0.18 K and 51 kcal/mol): they
+  come from the two Langevin integrators.
 
 ### Agent workflow
 

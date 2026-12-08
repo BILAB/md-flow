@@ -429,7 +429,7 @@ one common PCA basis for replica comparisons. Measure substrate pose after the
 protein fit, and count natural NAC occurrence only in unrestrained production.
 
 `analysis.yaml` can also request dihedral angles, distances between group
-centres, the shortest of several distances, hydrogen-bond occupancies with water
+centers, the shortest of several distances, hydrogen-bond occupancies with water
 bridges, water counts around a site, radius of gyration, surface area, contacts,
 secondary structure, displacement correlations, and the temperature, density and
 energy series of the MD outputs. Averages come with a standard error within each

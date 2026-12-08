@@ -71,10 +71,11 @@ the potential energy 206–211 kcal/mol (0.29 %) lower. The OpenMM runs also
 reproduce the values of the 2026-11-30 entry (T 300.34–300.51 K, EPtot −71,982
 to −71,991 kcal/mol).
 
-Production speed as printed, pmemd and OpenMM: 618–627 and 905–907 ns/day in A,
-390–393 and 543–544 ns/day in B. From the end of equilibration to the end of the
-30 ns took 1 h 10 min and 50 min in A, 1 h 53 min and 1 h 23 min in B. Both
-engines wrote a NetCDF restart file at the end of every production segment.
+The printed production speed of pmemd and OpenMM is 618–627 and 905–907 ns/day
+in A, and 390–393 and 543–544 ns/day in B. The wall time from the end of
+equilibration to the end of the 30 ns was 1 h 10 min and 50 min in A, and
+1 h 53 min and 1 h 23 min in B. Both engines wrote a NetCDF restart file at the
+end of every production segment.
 
 ### 2. Single points on the same frames
 
@@ -90,10 +91,10 @@ PME tolerance of the runs (5e-4) and at 1e-6:
   frames from the pmemd runs, whichever program evaluates them (six frames each).
 
 The EPtot difference in section 1 therefore comes from the configurations the
-runs visited, not from how the energy is computed. The engines integrate Langevin
-dynamics with different schemes at the same 2 fs step (pmemd's `ntt=3`
-integrator and OpenMM's `LangevinMiddleIntegrator`), and each prints the
-temperature from its own velocities.
+runs visited. The engines integrate Langevin dynamics with different schemes at
+the same 2 fs time step (pmemd's `ntt=3` integrator and OpenMM's
+`LangevinMiddleIntegrator`), and each prints the temperature from its own
+velocities.
 
 ### 3. Production at a 1 fs time step
 
@@ -127,16 +128,16 @@ Energies every 1 ps:
 | Cα RMSD (Å) | 1.00, 1.14, 1.34 | 1.85, 1.30, 1.36 | 0.34 | 0.40 | yes |
 | K11 NZ–E34 CD (Å) | 4.69, 7.46, 6.27 | 3.75, 4.31, 4.27 | −2.03 | 1.64 | **no** |
 
-Both differences shrink at 1 fs. The EPtot difference falls from
-−206 kcal/mol to −50 and −51 kcal/mol, a factor of four, as expected for an
-error proportional to the square of the time step. The
-temperature difference falls from 0.46 K to 0.18 K in the set with 1,500 values
-per replica; the set with 150 values gives 0.39 K with a 2σ of 0.33 K and cannot
-resolve the change. Both quantities still differ by more than 2σ at 1 fs.
-Density and Cα RMSD agree in both sets. The salt-bridge distance agrees in the
-first set and differs in the second; its replica means range from 3.6 to 8.0 Å
-over the twelve replicas, so 1.5 ns per replica is short for it, and section 1
-compares the structural observables over 10 ns.
+Both differences shrink at 1 fs. The EPtot difference falls from −206 kcal/mol
+to −50 and −51 kcal/mol, a factor of four, as expected for an error proportional
+to the square of the time step. The temperature difference falls from 0.46 K to
+0.18 K in the set with 1,500 values per replica; the set with 150 values gives
+0.39 K with a 2σ of 0.33 K and cannot resolve the change. Both quantities still
+differ by more than 2σ at 1 fs. Density and Cα RMSD agree in both sets. The
+salt-bridge distance agrees in the first set and differs in the second; its
+replica means range from 3.6 to 8.0 Å over the twelve replicas, so 1.5 ns per
+replica is short for it, and section 1 compares the structural observables over
+10 ns.
 
 The next table compares each engine with itself at the two time steps. The 2 fs
 values are the 9 ns averages of section 1 in environment A, and the 1 fs values

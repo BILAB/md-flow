@@ -52,7 +52,7 @@ Define named observables under `observables`:
 | `kind` | selection | value |
 | --- | --- | --- |
 | `distance` | `atoms`: 2 single-atom masks | Å |
-| `distance` with `center: mass` or `center: geometry` | `atoms`: 2 masks, each an atom group that does not overlap the other | distance between the two centres, Å |
+| `distance` with `center: mass` or `center: geometry` | `atoms`: 2 masks, each an atom group that does not overlap the other | distance between the two centers, Å |
 | `angle` | `atoms`: 3 single-atom masks | degrees |
 | `dihedral` | `atoms`: 4 single-atom masks | degrees, −180 to 180; means and blocks are circular |
 | `min_distance` | `pairs`: 2 or more `[mask, mask]` pairs of single atoms | shortest pair distance in each frame, Å; `closest_pair_frames` counts how often each pair is the shortest |
@@ -115,8 +115,8 @@ secondary_structure: {mask: ':1-310'}
 correlation: {mask: ':1-310@CA'}
 ```
 
-The masks and cutoffs above are examples, not defaults; take the hydrogen-bond
-and shell criteria from the definition you will cite.
+The masks and cutoffs above are examples. mdflow has no default cutoffs, so
+take the hydrogen-bond and shell criteria from the definition you will cite.
 
 - `hbonds` (cpptraj `hbond`): for each donor–hydrogen–acceptor triple, the
   fraction of analyzed frames in which it is formed, with its mean distance and
@@ -126,9 +126,10 @@ and shell criteria from the definition you will cite.
   `first_shell` of the site atoms, and between `first_shell` and `second_shell`,
   in every frame.
 - `radius_of_gyration` (cpptraj `radgyr`, mass-weighted) and `sasa` (cpptraj
-  `surf`, the LCPO approximation). `sasa` is the surface of `mask` within
-  `solute_mask`. LCPO is fitted to proteins: it can return a negative area for
-  a small buried ligand, and atom types without LCPO parameters are listed in
+  `surf`, the LCPO approximation). `sasa` is the contribution of `mask` to the
+  surface of `solute_mask`; when `mask` is a small part of the solute, the value
+  can be negative ([cpptraj `surf`](https://amberhub.chpc.utah.edu/surf/)). Atom
+  types for which cpptraj used default LCPO parameters are listed in
   `result.json`.
 - `contacts` (cpptraj `nativecontacts`): atom pairs of the two masks within
   `cutoff`. `native` counts the pairs that are also in contact in the reference
@@ -136,8 +137,8 @@ and shell criteria from the definition you will cite.
 - `secondary_structure` (cpptraj `secstruct`, DSSP): the fraction of residues
   in each class per frame, and per residue over the frames.
 - `correlation` (cpptraj `matrix correl`): the cross-correlation of the atomic
-  displacements after the fit, written per replica to `correlation.dat`. Every
-  selected atom must move.
+  displacements after the fit, written per replica to `correlation.dat`. A
+  selected atom that does not move after the fit is an error.
 
 Series are in `frames.json` and `frames.csv` (`measures`), summaries in
 `result.json`, and both reports show a figure or table for each.
@@ -156,7 +157,7 @@ energy_block_size_records: 100
 ```
 
 The energy records (`NSTEP = …`, before the averages block) whose time lies in
-the analyzed window are written to `replica_NNN/thermo.csv` and summarised:
+the analyzed window are written to `replica_NNN/thermo.csv` and summarized:
 temperature, total and potential energy, volume and density. Times must
 increase across the listed files.
 
@@ -191,34 +192,35 @@ Do not pool trajectory frames to manufacture a replica error bar. A single
 global result path is accepted only for a single included replica.
 
 The energy terms of the summary (van der Waals, electrostatic, polar and
-non-polar solvation, gas and solvation totals) are parsed with `DELTA TOTAL`.
-To add per-residue contributions, give the per-residue decomposition file next
-to `path`: `decomp_path: rep01/g_mmpbsa/DECOMP_MMPBSA_PER_RESIDUE.dat`
-(`mmpbsa.decomp: [2]`, see [run_mmpbsa.md](run_mmpbsa.md)). The reports list
-the residues with the largest contributions. Pairwise decompositions are not
-read.
+non-polar solvation, gas and solvation totals) are read together with
+`DELTA TOTAL`. To add per-residue contributions, give the per-residue
+decomposition file next to `path`:
+`decomp_path: rep01/g_mmpbsa/DECOMP_MMPBSA_PER_RESIDUE.dat`
+(`mmpbsa.decomp: [2]`, see [run_mmpbsa.md](run_mmpbsa.md)); pairwise
+decompositions are not read. The reports list the residues with the largest
+contributions.
 
 ## Averages and their errors
 
 `result.json` gives two kinds of standard error. Report which one you use.
 
-- **Within one replica** (`correlated_error`): the standard error of a time
-  average from the statistical inefficiency g of the series, SE = SD √(g/N).
+- `correlated_error` is the standard error of a time average within one
+  replica, from the statistical inefficiency g of the series: SE = SD √(g/N).
   g comes from the autocorrelation function, summed until it first drops to
-  zero. It assumes a stationary series much longer than its correlation time;
-  a drifting series gives a large g and few effective samples, and a constant
-  or very short series is reported as not estimated.
-- **Across replicas** (`across_replicas`): each included replica contributes
-  one time average per quantity (RMSD, observables, NAC fraction, optional
+  zero. The estimate assumes a stationary series much longer than its
+  correlation time; a drifting series gives a large g and few effective
+  samples, and a constant or very short series is reported as not estimated.
+- `across_replicas` compares replicas: each included replica contributes one
+  time average per quantity (RMSD, observables, NAC fraction, optional
   measurements, energy series, MM/PBSA terms, hydrogen-bond fractions). The
   mean, sample SD and SE = SD/√n treat a replica as one sample. A hydrogen
   bond absent from a replica counts as zero there. With one replica no SE is
   given.
 
-Block averages remain as a description of time behaviour. RMSF is also given
-per residue (`rmsf_by_residue`), and PCA reports the fraction of the variance
-each retained component explains (`explained_fraction`). None of these
-establishes convergence.
+Block averages remain as a description of time behavior; like the two
+standard errors, they do not establish convergence. RMSF is also given per
+residue (`rmsf_by_residue`), and PCA reports the fraction of the variance each
+retained component explains (`explained_fraction`).
 
 ## Sampling and delivery
 
