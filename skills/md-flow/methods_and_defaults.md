@@ -145,6 +145,9 @@ independent observations because an SE is printed.
 ## Analysis, sampling, and reporting choices
 
 Sources: `src/mdflow/analysis.py`,
+`src/mdflow/clustering.py`,
+`src/mdflow/nac_statistics.py`,
+`src/mdflow/distributions.py`,
 `src/mdflow/sampling.py`,
 `src/mdflow/cli.py`, and
 `src/mdflow/report.py`.
@@ -171,12 +174,38 @@ Sources: `src/mdflow/analysis.py`,
   areas use LCPO ([Weiser et al. 1999](https://doi.org/10.1002/(SICI)1096-987X(19990130)20:2%3C217::AID-JCC4%3E3.0.CO;2-A))
   and secondary structure DSSP ([Kabsch and Sander 1983](https://doi.org/10.1002/bip.360221211)).
   The second water shell is the count between the two cutoffs.
+- RMSD clustering runs cpptraj `cluster` on the frames of all included
+  replicas with the method, cluster count and cutoffs given in the analysis
+  YAML; there are no defaults. The distance is the RMSD of the selected atoms
+  after the common fit, with no further fit unless `fit: true`. `kmeans`
+  starts from frames chosen far apart and uses no random numbers. The
+  representative of a cluster is the frame with the smallest summed distance
+  to its other frames (with `sieve`, the frame closest to the centroid). The
+  Davies–Bouldin index and the pseudo-F statistic are reported for comparing
+  settings ([Shao et al. 2007](https://doi.org/10.1021/ct700119m)).
+- `nac_variants`, `nac_statistics` and `distributions` are optional, and
+  their numbers have no defaults. The NAC interval is a percentile bootstrap
+  over time blocks
+  ([Grossfield et al. 2019](https://doi.org/10.33011/livecoms.1.1.5067)):
+  consecutive blocks of `block_frames` frames (a shorter last block is kept)
+  from all included replicas are drawn with replacement, and each resample gives the hits over the frames
+  drawn. Free energies are −RT ln p for a NAC fraction p and −RT ln(P/P_max)
+  for a bin of a joint distribution, with
+  R = 1.987204259 × 10⁻³ kcal mol⁻¹ K⁻¹ and the declared `temperature_K`. A
+  NAC visit is a run of consecutive NAC frames, so an excursion shorter than
+  the frame spacing is not resolved.
 - Sampling requires `--method`, `--count`, and `--seed`; there are no default
   values for them. `uniform` selects evenly spaced eligible frame indices
   (the middle index for one frame). `cluster` uses seeded k-means in retained
   shared-PC space, farthest-first initialization after the seeded first center,
   and at most 300 iterations. It returns actual frames nearest centroids.
-  The 300-iteration limit is an algorithmic safeguard. `--nac-only` defaults off;
+  The 300-iteration limit is an algorithmic safeguard. `spread` ranks each
+  named observable among the eligible frames (ties share the mean rank; a
+  dihedral is ranked by its deviation from the circular mean), takes the frame
+  nearest the point where every observable is at its median, and then
+  repeatedly the frame whose nearest taken frame is farthest away. `rmsd` takes the representative frames of the
+  largest clusters of one `clustering` entry. `--nac-only`, `--per-replica`
+  and `--closest-waters` default off;
   the snapshot mask comes from the explicit `masks.snapshot` selection.
 - Reports use analyzed data and preserve method, partition, entropy, replica,
   and snapshot provenance. Supply the scientific interpretation, cite the

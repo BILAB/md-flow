@@ -415,7 +415,7 @@ For Codex, copy both bundles into `~/.agents/skills/` or import the repository's
 | `run_mmpbsa.md` | GB or PB / decomp / strip masks |
 | `pitfalls.md` | symptom → cause → fix for builds, restraints, audits, cpptraj analysis |
 | `mcp_usage.md` | MCP server install + tool list |
-| `analysis.md` | RMSD/RMSF/PCA/NAC, optional measurements, error estimates, native-frame sampling, provenance, and reports |
+| `analysis.md` | RMSD/RMSF/PCA/NAC, optional measurements, RMSD clustering, NAC statistics, joint distributions, error estimates, native-frame sampling, provenance, and reports |
 | `methods_and_defaults.md` | primary references for the models, default values and their rationale |
 | `assets/report-template.md` | editable writing template for methods, results, interpretation, and limits |
 | `assets/report-template.html` | standalone report template with the same layout, typography, tables, and light/dark colors as the generated report |
@@ -435,6 +435,15 @@ secondary structure, displacement correlations, and the temperature, density and
 energy series of the MD outputs. Averages come with a standard error within each
 replica that accounts for correlated frames, and with the mean and standard error
 across replicas.
+
+For mechanism studies, `analysis.yaml` can request RMSD clustering of the
+frames with a representative frame for each cluster, and the joint distribution
+of two observables with the NAC criteria drawn on it. For the NAC it can apply
+alternative definitions next to the main one and report the fraction over the
+pooled replicas with a block-bootstrap interval, the free energy −RT ln p and
+the visits to the NAC. `mdflow sample` can take the cluster representatives,
+frames spread over chosen observables or a fixed number of frames from each
+replica, and can add the waters closest to a site in each frame.
 
 ```bash
 mdflow analyze -a analysis.yaml -o analysis

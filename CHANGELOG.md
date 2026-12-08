@@ -45,6 +45,20 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   standard error within each replica from the statistical inefficiency, and the
   mean, SD and standard error across replicas. The HTML and Markdown reports
   show the new tables and figures.
+- **Analysis for mechanism studies** in `mdflow analyze`. `clustering` groups
+  the frames of all included replicas by the RMSD of selected atoms (cpptraj
+  `cluster`: hierarchical, k-means or DBSCAN) and names a representative frame
+  for each cluster. `nac_variants` applies further NAC definitions to the same
+  frames. `nac_statistics` adds the pooled NAC fraction with a block-bootstrap
+  interval, the free energy −RT ln p and the visits (runs of consecutive NAC
+  frames). `distributions` bins two observables, and the reports draw the map
+  with the NAC criteria on it.
+- **More ways to sample** in `mdflow sample`. `--method rmsd --clustering ID`
+  takes the cluster representatives, `--method spread --observable ID` takes
+  frames spread over the named observables, and `--per-replica` takes the
+  count from each replica. `--closest-waters N --closest-to MASK --water-mask
+  MASK` adds the N waters closest to a site in each frame, so that every
+  snapshot has the same number of atoms in the same order.
 - `docs/validation.md`: pmemd against the OpenMM engine over three 10 ns
   replicas each, on two GPU models. Density, Cα RMSD and a salt-bridge distance
   agree; the printed temperature (0.45–0.46 K) and potential energy (0.29 %)

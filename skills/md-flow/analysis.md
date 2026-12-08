@@ -90,6 +90,97 @@ population. Keep the valid-frame denominator, zero-hit cases and per-replica
 fractions. Block averages describe time behavior; they do not establish
 independence, a confidence interval, or convergence.
 
+## NAC variants and pooled statistics
+
+To show how the NAC fraction depends on its definition and to put an interval
+on it, add `nac_variants`, `nac_statistics` or both next to `nac`:
+
+```yaml
+temperature_K: 300       # temperature of the analyzed runs
+nac_variants:
+  - id: distance_only
+    source: distance criterion of the cited definition, without the angle
+    criteria:
+      - {observable: attack_distance, op: '<=', value: 3.5}
+nac_statistics: {block_frames: 500, resamples: 20000, seed: 17, confidence: 0.95}
+```
+
+The numbers above are examples; mdflow has no defaults for them.
+
+`nac_variants` applies further definitions to the same frames as `nac`. Each
+entry takes a unique `id`, its own `source`, and `criteria` or `any_of` as in
+`nac`. The NAC fraction depends on the cutoffs: for the chorismate to
+prephenate reaction, varying the distance cutoff from 3.3 to 3.9 Å and the
+allowed angle deviation from 10° to 30° changed the free energy of forming the
+NAC by up to 4 kcal/mol
+([Hur and Bruice 2003](https://doi.org/10.1073/pnas.1534873100)).
+A variant is counted per replica like `nac`: its count, fraction and blocks
+are in `result.json`, and its hits in `frames.json` and the
+`nac_variant_<id>` column of `frames.csv`. `--nac-only` and `frames: nac`
+keep using `nac`.
+
+`nac_statistics` pools the frames of the included replicas and requires
+`temperature_K` and `nac` with `occurrence: true`. For `nac` and each variant
+it reports:
+
+- The pooled fraction p with a block-bootstrap interval. The hits of each
+  replica are cut into consecutive blocks of `block_frames` frames, and the
+  blocks of all replicas are drawn with replacement, as many as there are,
+  `resamples` times. The interval covers the central `confidence` share of the
+  resampled fractions
+  ([Grossfield et al. 2019](https://doi.org/10.33011/livecoms.1.1.5067)).
+- −RT ln p in kcal/mol at `temperature_K`: the free energy of forming the NAC
+  relative to all analyzed frames, with the interval converted in the same
+  way (`null` where p is zero). When no frame is a NAC,
+  `free_energy_limit_kcal_mol` gives −RT ln(1/N) for the N pooled frames, the
+  largest value that N frames can resolve.
+- The visits of each replica. A visit is a run of consecutive NAC frames and
+  lasts its number of frames times the frame spacing. `result.json` gives the
+  number of visits, the entries into and exits from the NAC, and the mean,
+  median and longest dwell, censored visits included; `nac_visits.csv` lists
+  every visit. A visit that
+  touches the first or last analyzed frame is marked as censored, because its
+  full length is unknown. Visits are not estimated for unevenly spaced frames.
+
+Set `block_frames` well above the statistical inefficiency g of the NAC
+series ([Averages and their errors](#averages-and-their-errors)), which
+`result.json` lists for each replica next to the interval: with blocks shorter
+than the correlation time, the interval underestimates the uncertainty.
+Both reports show the pooled values in the table "NAC population" and the
+visits in the table "NAC visits".
+
+## Joint distributions
+
+To see where the frames lie on two observables at once, such as an attack
+distance and an attack angle, list entries under `distributions`:
+
+```yaml
+temperature_K: 300
+distributions:
+  - id: attack
+    x: attack_distance
+    y: attack_angle
+    bins: [40, 36]
+    x_range: [2.5, 6.5]     # optional
+    y_range: [60, 180]      # optional
+```
+
+Each entry bins the frames of all included replicas on the two observables
+named by `x` and `y`. `bins` gives the number of bins along x and y and has no
+default. Without a range, an axis spans the values found (−180° to 180° for a
+dihedral). Frames outside a given range are counted in `frames_outside` and
+belong to no bin.
+
+`distribution_NNN.csv` lists every bin with its edges, its number of frames,
+its fraction P of the analyzed frames, and −RT ln(P/P_max) in kcal/mol at
+`temperature_K`, where P_max is the fraction in the most populated bin. An
+empty bin has no free energy. Both reports draw the two maps and mark the
+`nac` criteria on these observables with solid lines and the criteria of the
+variants with dashed lines.
+
+Read the free energies only for unrestrained production: a restraint shifts
+the distribution toward its target.
+
 ## Optional measurements
 
 Each section below is optional and is measured for every included replica.
@@ -142,6 +233,68 @@ take the hydrogen-bond and shell criteria from the definition you will cite.
 
 Series are in `frames.json` and `frames.csv` (`measures`), summaries in
 `result.json`, and both reports show a figure or table for each.
+
+## RMSD clustering
+
+To group the analyzed frames into structural states, list entries under
+`clustering`. Each entry clusters the frames of all included replicas together
+by the RMSD of the atoms in `mask`, and names one frame of the trajectory as
+the representative of each cluster.
+
+```yaml
+clustering:
+  - id: pose               # where the substrate sits in the fitted protein
+    mask: ':311&!@H='
+    method: hierarchical
+    linkage: average
+    clusters: 5
+  - id: nac_pose           # the same atoms, NAC frames only
+    mask: ':311&!@H='
+    method: dbscan
+    epsilon: 1.0
+    min_points: 10
+    frames: nac
+```
+
+The mask and the numbers above are examples. The coordinates are compared as
+they are after the fit to the common reference (`masks.fit`), so the RMSD
+measures how far the selected atoms moved relative to the atoms of `masks.fit`.
+With `fit: true` the selected atoms (three or more) are superimposed on each
+other before each comparison, and the RMSD measures only the change of their
+shape.
+
+The methods are those of [cpptraj `cluster`](https://amberhub.chpc.utah.edu/cluster/):
+
+| `method` | keys | how the frames are grouped |
+| --- | --- | --- |
+| `hierarchical` | `linkage` (`average`, `complete` or `single`), and `clusters`, `epsilon` or both | The two closest clusters are merged until `clusters` remain or the closest two are more than `epsilon` Å apart |
+| `kmeans` | `clusters` (2 or more) | Each frame joins the nearest of `clusters` centroids. The first centroids are frames chosen far apart, without random numbers |
+| `dbscan` | `epsilon`, `min_points` | A frame with at least `min_points` other frames closer than `epsilon` Å starts or extends a cluster; frames in sparse regions belong to no cluster and get the number −1 |
+
+mdflow has no default method, cluster count or cutoff. Two more keys are
+optional. `frames: nac` clusters only the frames that pass the `nac` criteria.
+`sieve: n` clusters every n-th frame and then assigns each remaining frame to
+the cluster with the closest centroid (for `dbscan`, to a cluster whose
+centroid is closer than `epsilon`, or to none); use it when the pairwise
+distances of all frames do not fit in memory.
+
+`result.json` lists the clusters of each entry under `clustering`, numbered
+from 0 in order of decreasing size: the number of frames, its fraction of the
+frames given to the clustering, the count per replica, the mean distance
+between the frames of the cluster, the silhouette, and the representative frame
+with its replica, native frame number and time. The representative is the frame
+with the smallest summed distance to the other frames of its cluster (with
+`sieve`, the frame closest to the centroid). The cluster number of every
+clustered frame is in `frames.json` and in the `cluster_<id>` column of
+`frames.csv`, the cpptraj output in `clustering_NNN/`, and both reports show a
+table and a plot of the cluster number against time for each entry.
+
+To choose the number of clusters or the cutoff, give several entries and
+compare the Davies–Bouldin index (`dbi`, lower for better separated clusters)
+and the pseudo-F statistic (`psf`, higher for better separated clusters) that
+`result.json` reports for each ([Shao et al. 2007](https://doi.org/10.1021/ct700119m)).
+A cluster that only one replica visits shows that the replicas sampled
+different regions; its fraction is not a population.
 
 ## Energy and density series
 
@@ -217,6 +370,9 @@ contributions.
   bond absent from a replica counts as zero there. With one replica no SE is
   given.
 
+For the NAC fraction of the pooled frames, `nac_statistics` adds an interval
+([NAC variants and pooled statistics](#nac-variants-and-pooled-statistics)).
+
 Block averages remain as a description of time behavior; like the two
 standard errors, they do not establish convergence. RMSF is also given per
 residue (`rmsf_by_residue`), and PCA reports the fraction of the variance each
@@ -229,14 +385,40 @@ mdflow analyze -a analysis.yaml -o analysis
 mdflow sample -a analysis -o snapshots --method uniform --count 5 --seed 17
 mdflow sample -a analysis -o cluster_snapshots --method cluster --count 5 --seed 17
 mdflow sample -a analysis -o nac_snapshots --method cluster --count 5 --seed 17 --nac-only
+mdflow sample -a analysis -o pose_snapshots --method rmsd --clustering pose --count 3 --seed 17
+mdflow sample -a analysis -o spread_snapshots --method spread --observable attack_distance --observable attack_angle --count 5 --seed 17 --nac-only
+mdflow sample -a analysis -o site_snapshots --method uniform --count 2 --seed 17 --per-replica --closest-waters 20 --closest-to ':311' --water-mask ':WAT'
 mdflow report -a analysis -o report.html --snapshots snapshots
 ```
 
 Outputs must be new. A requested NAC sample with too few eligible native frames
 fails rather than silently relaxing the criteria. PCA-space cluster sampling
-uses one common basis; representatives are actual frames. Preserve every
+uses one common basis; representatives are actual frames. `--method rmsd`
+takes the representative frames of the `--count` largest clusters of the
+`clustering` entry named by `--clustering`; with `--nac-only`, every
+representative must be a NAC frame, which `frames: nac` guarantees. Preserve every
 source trajectory/frame/time/replica/stage, method, seed, hash and atom mapping.
 Explicit snapshot masks retain the waters/cofactors needed downstream.
+
+`--method spread` covers the range of the observables named by `--observable`.
+Every value is replaced by its rank among the eligible frames. In the space of
+these ranks, the first frame taken is the one nearest the point where every
+observable is at its median, and each further frame is the one whose nearest
+already-taken frame is farthest away. `--per-replica` takes
+`--count` frames from each included replica instead of from all of them
+together; it does not combine with `--method rmsd`.
+
+`--closest-waters N` adds to each snapshot the N water molecules of
+`--water-mask` closest to the atoms of `--closest-to` in that frame (cpptraj
+`closest`, measured from the first atom of each water, the oxygen in AMBER
+water models). Every snapshot then has the same number of atoms with the same
+names in the same order, so that one `selected.parm7` serves all of them, while
+the water molecules differ from frame to frame: the manifest lists the waters
+taken with their distances, and `atom_mapping.json` maps the atoms of each
+snapshot separately. Waters already in the snapshot mask are kept and do not
+count toward N. The command stops when one of the closest waters lies across
+the periodic boundary after imaging; set `imaging.anchor_mask` to atoms at the
+site in that case.
 
 Use `selected.parm7` with `structure.rst7` for MD handoff. The manifest's `atoms`
 and `atom_mapping.json` index this complete coordinate/topology order, including
