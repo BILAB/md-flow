@@ -211,8 +211,10 @@ take the hydrogen-bond and shell criteria from the definition you will cite.
 
 - `hbonds` (cpptraj `hbond`): for each donor–hydrogen–acceptor triple, the
   fraction of analyzed frames in which it is formed, with its mean distance and
-  angle. With `bridging_water_mask`, bonds between the solute masks and water
-  and the residue pairs bridged by one water are listed separately.
+  angle. With `bridging_water_mask`, the residue pairs bridged by one water are
+  listed as well. The bonds between the solute masks and water are not in
+  `result.json`; cpptraj writes them to `replica_NNN/hbond_N_solvent.dat`, where
+  N counts the `hbonds` entries from 0.
 - `water_sites` (cpptraj `watershell`): the number of waters within
   `first_shell` of the site atoms, and between `first_shell` and `second_shell`,
   in every frame.
@@ -309,8 +311,9 @@ replicas:
 energy_block_size_records: 100
 ```
 
-The energy records (`NSTEP = …`, before the averages block) whose time lies in
-the analyzed window are written to `replica_NNN/thermo.csv` and summarized:
+The energy records (`NSTEP = …`, before the averages block) whose time lies
+between the first and the last analyzed frame of the replica are written to
+`replica_NNN/thermo.csv` and summarized:
 temperature, total and potential energy, volume and density. Times must
 increase across the listed files.
 

@@ -2,7 +2,7 @@
 
 English | [日本語](benchmark.ja.md)
 
-The release candidate completed the short three-system validation below. The production defaults remain three
+The release candidate of 16 November 2026 completed the short three-system validation below. The production defaults remain three
 independent replicas with 50 ns restrained sampling, staged restraint release
 and 200 ns unrestrained production. No production-size success is claimed here.
 
@@ -38,5 +38,4 @@ The bare-agent evaluation retains the supplied inputs, exact tool versions,
 commands, seeds, independent preparation, native trajectory windows, failures,
 parent interventions, extracted structures and report/data correspondence.
 Parent-assisted recoveries were required; this is not an unassisted-agent
-success. Publication remains subject to review of the final candidate and
-explicit approval.
+success.
