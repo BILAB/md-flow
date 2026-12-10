@@ -84,6 +84,31 @@ def test_source_sequence_gap_keeps_a_real_break_with_contiguous_author_numbers(t
     assert target.read_text().count("TER ") == 1
 
 
+def test_sequence_gap_next_to_a_disulfide_cys_keeps_its_break(tmp_path):
+    """prepare renames the Cys of a disulfide to CYX before the TER pass, while the
+    sequence positions come from the source, which still says CYS."""
+    from mdflow.pdb import insert_ter_against_reference
+
+    def line(serial, resname, number):
+        return (f"ATOM  {serial:5d}  CA  {resname:>3s} A{number:4d}    "
+                f"{serial * 3.:8.3f}{0.:8.3f}{0.:8.3f}  1.00  0.00           C\n")
+
+    source = tmp_path / "source.pdb"
+    source.write_text(line(1, "CYS", 1) + line(2, "GLY", 2) + "END\n")
+    st = gemmi.read_structure(str(source))
+    st.setup_entities()
+    st[0][0][0].label_seq = 1
+    st[0][0][1].label_seq = 3
+    st.entities[0].full_sequence = ["CYS", "ALA", "GLY"]
+    sequence = tmp_path / "sequence.cif"
+    st.make_mmcif_document().write_file(str(sequence))
+    renamed = tmp_path / "renamed.pdb"
+    renamed.write_text(line(1, "CYX", 1) + line(2, "GLY", 2) + "END\n")
+    target = tmp_path / "result.pdb"
+    insert_ter_against_reference(renamed, renamed, target, sequence_source=sequence)
+    assert target.read_text().count("TER ") == 1
+
+
 def interleaved(tmp_path):
     source = tmp_path / "complex_orig.pdb"
     source.write_text(atom(1, "CA", "ALA", "A", 1) + atom(2, "O", "HOH", "A", 2)

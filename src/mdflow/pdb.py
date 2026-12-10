@@ -197,8 +197,13 @@ def parse_reference_solute_and_ter(
                     positions[key] = (residue.subchain, residue.label_seq)
 
     def position(residue):
-        return positions.get((residue.chain.strip(), _to_int(residue.resseq),
-                              residue.icode.strip(), residue.resname_field.strip()))
+        key = (residue.chain.strip(), _to_int(residue.resseq), residue.icode.strip())
+        name = residue.resname_field.strip()
+        found = positions.get((*key, name))
+        if found is None and name == "CYX":
+            # prepare renames the Cys of a disulfide before this pass; the source still says CYS
+            found = positions.get((*key, "CYS"))
+        return found
 
     for i in range(len(solute_residues) - 1):
         a, b = solute_residues[i], solute_residues[i + 1]
