@@ -10,7 +10,7 @@ Structure prediction and docking belong to the separate **enzy-rx-pair** skill.
 MD uses `system.yaml`; analysis uses an explicit `analysis.yaml` with atom masks,
 trajectory windows, and chemistry-specific criteria.
 
-## install (editable)
+## install
 
 ```bash
 git clone https://github.com/BILAB/md-flow
@@ -23,11 +23,12 @@ pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optiona
 `conda-env.yml` installs AmberTools (tleap, antechamber, cpptraj, sander,
 MMPBSA.py) and GROMACS (`gmx`, used by `prepare` to place ions).
 
-**pmemd is not on conda.** It is distributed separately from AmberTools (free
-for non-commercial use, <https://ambermd.org/GetAmber.php>); install it and
-source its `amber.sh`. Without it, mdflow stops and says so. `md.engine: sander`
-runs AmberTools' `sander` on CPU instead — much slower, for tests and small
-systems.
+The MD engine can be pmemd, sander or OpenMM. pmemd is free for non-commercial
+use; sander and OpenMM are free and open source. To use pmemd, the default
+engine, install it from <https://ambermd.org/GetAmber.php> and source its
+`amber.sh`. If `md.engine` is not set and pmemd is missing, mdflow stops and
+says so. `md.engine: sander` runs AmberTools' `sander` on CPU instead, but it is
+slow and not recommended except for tests and small systems.
 
 **OpenMM** runs the same stages with `md.engine: openmm` (see
 [engine selection](#engine-selection) and `skills/md-flow/engines.md`):
@@ -468,7 +469,7 @@ residue that tleap does not know:
 
 | file | scope |
 | --- | --- |
-| `SKILL.md` | the one-provenance rule, the procedure, the tools it assumes |
+| `SKILL.md` | complete provenance and a compatible assembled model, the procedure, the tools it assumes |
 | `references/single_provenance.md` | GAFF2 coverage check, published sets, detecting a fabricated set |
 | `references/seed.md` | protonation state, conformers, stereochemistry |
 | `references/geometry.md` | UMA + xTB ALPB geometry, the electronic-temperature failure |
@@ -477,7 +478,7 @@ residue that tleap does not know:
 | `references/validation.md` | deployed-file check, comparing candidate sets, what to record |
 | `references/pitfalls.md` | symptom → cause → fix |
 
-## defaults (single source of truth)
+## defaults
 
 Numerical MD and MM/PBSA defaults live in `src/mdflow/defaults.py`. Override them
 in `system.yaml`; never hand-edit a rendered `.in` file. Analysis windows, block
