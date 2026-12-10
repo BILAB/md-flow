@@ -15,7 +15,7 @@ mdflow run -c system.yaml --to production
 
 Expected total runtime on a single workstation GPU: ~3-5 minutes.
 
-## Why no mmpbsa stage
+## Reason for omitting the mmpbsa stage
 
 1UBQ has no second chain / no ligand, so `mdflow mmpbsa` would raise
 `Cannot derive ligand mask` from `pdb.derive_mmpbsa_masks`. For a real

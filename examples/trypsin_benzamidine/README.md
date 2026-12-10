@@ -41,7 +41,7 @@ mdflow run -c system.yaml
 The bundled 3 ns/60-frame settings are a short check of the whole pipeline,
 not a converged binding-energy calculation.
 
-## What the configuration describes
+## Contents of the configuration
 
 - Custom ligand inputs: tleap loads `BEN.prep` + `frcmod.BEN` after the
   standard ff19SB / OPC / GAFF2 force fields; `prepare` then solvates the

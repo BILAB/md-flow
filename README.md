@@ -163,7 +163,7 @@ A `forcefield.water` other than `opc` also needs `water_box`, `water_frcmod`, an
 `ions_frcmod` (TIP3P: `TIP3PBOX`, `frcmod.tip3p`, `frcmod.ionsjc_tip3p`); mdflow stops at
 load time otherwise, since the box and the ion parameters would still be OPC's.
 
-### `input.pdb` must be the SOLUTE
+### solute structure in `input.pdb`
 
 `prepare` copies `input.pdb` to `a_top/complex.cif`, and the `equilibrate` stage
 sizes its positional-restraint mask from that file as
@@ -220,7 +220,7 @@ satisfies the 1–3 floor equally well — so tightening the surrogate drives th
 
 ### equilibration options worth knowing
 
-| key (under `md.equilibrate`) | default | why you might change it |
+| key (under `md.equilibrate`) | default | reason to change it |
 |---|---|---|
 | `keep_trajectories` | `true` | `false` deletes `c_eq/md*.nc` after the stage. Keep them to inspect the equilibration or to re-measure a restrained coordinate afterwards. |
 | `ntwx` | 5000 | 10 ps/frame, about 100 frames over the default 1 ns equilibration. |
