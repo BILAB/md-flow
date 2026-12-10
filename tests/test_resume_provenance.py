@@ -204,6 +204,29 @@ def test_production_force_never_mixes_old_native_or_joined_coordinates(tmp_path,
     assert not state["calls"]
 
 
+def test_join_of_segments_that_were_run_again_is_not_reused(tmp_path, monkeypatch):
+    """A lost restart made the last segments run again; the join was then interrupted,
+    and the next run took the old md.nc, whose times still matched, as finished."""
+    from mdflow.analysis import _nc
+    prod, args, state = _production(tmp_path, monkeypatch)
+    d = tmp_path / "f_pr"
+    (d / "md2.rst7").unlink()
+    state["offset"] = 7.
+    join = prod._concat_segments
+    monkeypatch.setattr(prod, "_concat_segments", lambda *a: (_ for _ in ()).throw(RuntimeError("join killed")))
+    with pytest.raises(RuntimeError, match="join killed"):
+        prod.run_production(*args)
+    assert state["calls"] == ["md2", "md3"] and not (d / "md.nc").exists()
+    monkeypatch.setattr(prod, "_concat_segments", join)
+    state["calls"].clear()
+    prod.run_production(*args)
+    assert not state["calls"] and prod.production_complete(d, args[0])
+    with _nc(d / "md.nc") as variables:
+        frames = variables["coordinates"][:]
+    np.testing.assert_allclose(frames[:4], 0.)
+    np.testing.assert_allclose(frames[4:], 7.)
+
+
 @pytest.mark.parametrize("failure", ["engine", "native", "concat"])
 def test_force_marker_survives_engine_native_and_concat_failure(tmp_path, monkeypatch, failure):
     prod, args, state = _production(tmp_path, monkeypatch)

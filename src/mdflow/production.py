@@ -77,7 +77,14 @@ def run_production(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
         if not production_complete(d_pr, cfg):
             raise RuntimeError(f"{d_pr}: production failed final native/concatenation checks")
 
-    run_segments(d_pr, stems, inputs, parm, prev_rst, _engine(cfg), _run,
+    def run_segment(cmd: List[str], cwd: Path) -> None:
+        # md.nc was joined from the segments as they were. Its times would still match
+        # a segment that is run again, so it goes before the segment changes.
+        if len(stems) > 1:
+            (d_pr / "md.nc").unlink(missing_ok=True)
+        _run(cmd, cwd)
+
+    run_segments(d_pr, stems, inputs, parm, prev_rst, _engine(cfg), run_segment,
                           force=force, aux=aux, label="production",
                           validate=lambda d, s: _validate_segment(d, s, parm), finalize=finalize)
     return d_pr / f"{stems[-1]}.rst7"
