@@ -4,6 +4,23 @@ All notable changes to this project will be documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Systems built elsewhere** (`input.parm7` with `input.rst7`, in place of
+  `input.pdb`). `prepare` checks the topology and coordinates (AMBER format, atom
+  counts, periodic box, neutrality, solute residues first) and copies them to
+  `a_top/` unchanged. A topology in CHARMM (chamber) or AMOEBA format is an
+  error. `input.rst7` takes one file, or one per replica.
+- **`input.start`**: the stage that starts from the given coordinates
+  (`minimize`, `equilibrate`, `rest_pr`, `pre_pr`, `production` or `mmpbsa`).
+  Earlier stages are reported as skipped, and the equilibration gate runs only
+  when mdflow runs the equilibration. `start: mmpbsa` reads `input.trajectory`
+  and runs MM/PBSA alone.
+- **`mmpbsa.ligand_mask`**: the ligand of a system given as `input.parm7`, as an
+  AMBER mask of residues.
+
 ## [0.2.0] — 2026-12-10
 
 ### Added

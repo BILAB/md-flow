@@ -73,7 +73,9 @@ monatomic ions). The stage prints the mask it derived:
 Check that once per system against what you believe the solute is. It is right by
 construction when `prepare` built the topology from a solute `input.pdb`; it is
 **not** checked when a prebuilt `a_top/` is handed in, since nothing regenerates
-`complex.cif` — a solvated CIF there silently restrains the box.
+`complex.cif` — a solvated CIF there silently restrains the box. With
+`input.parm7`, N is counted from the residue names of the topology, and `prepare`
+stops unless the solute residues come first (`prepare_system.md`).
 
 Other keys worth setting for an equilibration you intend to look at:
 

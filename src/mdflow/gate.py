@@ -55,9 +55,11 @@ def _verdict(passed: bool | None) -> str:
     return "SKIP" if passed is None else ("PASS" if passed else "FAIL")
 
 
-def run_gate(cfg: Dict, rundir: Path, a_top: Path) -> Dict:
+def run_gate(cfg: Dict, rundir: Path, a_top: Path, reference: Path | None = None) -> Dict:
     """Measure every criterion, write c_eq/gate.json and return it. A criterion
-    that cannot apply (no restraints, trajectories not kept) is SKIP, not PASS."""
+    that cannot apply (no restraints, trajectories not kept) is SKIP, not PASS.
+    `reference` is the structure the equilibration started from when that is not
+    b_min/min2.rst7 (input.start: equilibrate)."""
     g = cfg["md"]["gate"]
     eq = cfg["md"]["equilibrate"]
     c_eq = Path(rundir) / "c_eq"
@@ -65,7 +67,8 @@ def run_gate(cfg: Dict, rundir: Path, a_top: Path) -> Dict:
     npt = stems[1:]
     res: Dict[str, Dict] = {}
 
-    n_solute = pdblib.solute_residue_count(a_top / "complex.cif")
+    n_solute = (pdblib.parm_solute_residue_count(a_top / "complex.parm7") if cfg["input"].get("parm7")
+                else pdblib.solute_residue_count(a_top / "complex.cif"))
     want = eq["restraint_mask_template"].format(n_solute_residues=n_solute)
     m = re.search(r"restraintmask\s*=\s*'([^']*)'", (c_eq / "md1.in").read_text()
                   if (c_eq / "md1.in").is_file() else "")
@@ -77,7 +80,7 @@ def run_gate(cfg: Dict, rundir: Path, a_top: Path) -> Dict:
     res["temp"] = {"value": t, "target": target, "tol_K": g["temp_tol_K"],
                    "pass": t is not None and abs(t - target) < g["temp_tol_K"]}
 
-    r = ca_rmsd(a_top / "complex.parm7", Path(rundir) / "b_min" / "min2.rst7",
+    r = ca_rmsd(a_top / "complex.parm7", reference or Path(rundir) / "b_min" / "min2.rst7",
                 c_eq / f"{stems[-1]}.rst7", n_solute, c_eq / "gate_cpptraj.log")
     res["drift"] = {"value": r, "max_A": g["ca_rmsd_max_A"],
                     "pass": r is not None and r < g["ca_rmsd_max_A"]}

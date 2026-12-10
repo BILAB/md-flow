@@ -1,9 +1,16 @@
 """YAML config loader.
 
-system.yaml schema (every field optional except `input.pdb`):
+system.yaml schema (every field optional except the input: `input.pdb`, or
+`input.parm7` with `input.rst7`):
 
     input:
-      pdb: complex.cif | complex.pdb
+      pdb: complex.cif | complex.pdb         # a solute structure; prepare builds the system
+      # or a system built elsewhere (prepare only checks and copies it):
+      # parm7: system.parm7
+      # rst7: system.rst7                    # one file, or a list with one per replica
+      # start: minimize                      # the stage rst7 feeds: minimize | equilibrate |
+      #                                      # rest_pr | pre_pr | production | mmpbsa
+      # trajectory: md.nc                    # with start: mmpbsa, instead of rst7
     forcefield:
       protein: ff19SB
       water: opc
@@ -77,7 +84,8 @@ def _default_config() -> Dict[str, Any]:
     return {
         # ligand_resnames is read nowhere; it stays so that system.yaml files written
         # by earlier versions of `mdflow init` still load
-        "input": {"pdb": None, "ligand_resnames": None},
+        "input": {"pdb": None, "ligand_resnames": None,
+                  "parm7": None, "rst7": None, "start": None, "trajectory": None},
         "replicas": defaults.DEFAULT_REPLICAS,
         "forcefield": copy.deepcopy(defaults.DEFAULT_FORCEFIELD),
         "solvent": copy.deepcopy(defaults.DEFAULT_SOLVENT),
@@ -98,6 +106,7 @@ def _default_config() -> Dict[str, Any]:
             "receptor_chains": None,
             "ligand_chains": None,
             "receptor_extra": [],
+            "ligand_mask": None,        # with input.parm7: AMBER mask of the ligand residues
         },
         "hpc": copy.deepcopy(defaults.DEFAULT_HPC),
     }
@@ -147,6 +156,79 @@ def validate_user_config(user_cfg: Dict[str, Any], where: str = "system.yaml") -
         raise ValueError(f"{where}: unknown key(s) " + "; ".join(unknown))
 
 
+ENTRY_STAGES = ("minimize", "equilibrate", "rest_pr", "pre_pr", "production", "mmpbsa")
+
+
+def entry_stage(cfg: Dict[str, Any]) -> str:
+    """The stage the input coordinates feed: `input.start` of a parm7 input, else minimize."""
+    return (cfg.get("input") or {}).get("start") or "minimize"
+
+
+def _as_list(value: Any) -> list:
+    return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> None:
+    """`input` names either a structure to build a system from (pdb) or a system
+    built elsewhere (parm7 with rst7, or with a trajectory for MM/PBSA alone)."""
+    inp = cfg["input"]
+    if not inp["parm7"]:
+        if not inp["pdb"]:
+            raise ValueError(f"{path}: input.pdb, or input.parm7 with input.rst7, is required")
+        given = [k for k in ("rst7", "start", "trajectory") if inp[k]]
+        if given:
+            raise ValueError(f"{path}: input.{given[0]} is read only with input.parm7")
+        if cfg["mmpbsa"]["ligand_mask"]:
+            raise ValueError(f"{path}: mmpbsa.ligand_mask is read only with input.parm7; with "
+                             f"input.pdb the ligand is chosen by mmpbsa.ligand_chains")
+        return
+    if inp["pdb"]:
+        raise ValueError(f"{path}: give input.pdb or input.parm7, not both")
+    unused = [k for k in ("forcefield", "solvent") if user_cfg.get(k)]
+    if unused:
+        raise ValueError(f"{path}: {' and '.join(unused)} would have no effect: input.parm7 is used "
+                         f"as it is. Remove the section{'s' if len(unused) > 1 else ''}")
+    start = entry_stage(cfg)
+    if start not in ENTRY_STAGES:
+        raise ValueError(f"{path}: input.start must be one of {', '.join(ENTRY_STAGES)}, got {start!r}")
+    wanted, other = ("trajectory", "rst7") if start == "mmpbsa" else ("rst7", "trajectory")
+    if not inp[wanted]:
+        raise ValueError(f"{path}: input.{wanted} is required with input.parm7"
+                         + (" and start: mmpbsa" if start == "mmpbsa" else ""))
+    if inp[other]:
+        raise ValueError(f"{path}: input.{other} is not read with start: {start}"
+                         + ("" if start == "mmpbsa" else "; a trajectory is read only with start: mmpbsa"))
+    files = _as_list(inp[wanted])
+    n = int(cfg.get("replicas", 1))
+    if isinstance(inp[wanted], (list, tuple)) and len(files) != n:
+        raise ValueError(f"{path}: input.{wanted} lists {len(files)} file(s) for replicas: {n}; "
+                         f"give one file, or one per replica")
+    chains = [k for k in ("receptor_chains", "ligand_chains", "receptor_extra")
+              if (user_cfg.get("mmpbsa") or {}).get(k)]
+    if chains:
+        raise ValueError(f"{path}: mmpbsa.{chains[0]} needs chain IDs, which a parm7 does not carry; "
+                         f"with input.parm7 choose the ligand by mmpbsa.ligand_mask (e.g. ':291')")
+    for i, r in enumerate(cfg["restraints"]["distance"] or []):
+        for atom in r.get("atoms") or []:
+            if ":" in str(atom) and str(atom).split(":", 1)[0].strip():
+                raise ValueError(
+                    f"{path}: restraints.distance[{i}] atom {atom!r} has a chain prefix, which a parm7 "
+                    f"does not carry; write 'RESIDUE@ATOM' with the residue index of the topology")
+
+
+def input_files(cfg: Dict[str, Any], key: str) -> list:
+    """Absolute paths of input.<key> (parm7, rst7 or trajectory); [] when unset."""
+    value = cfg["input"].get(key)
+    if not value:
+        return []
+    root = Path(cfg["_root"])
+    out = []
+    for entry in _as_list(value):
+        p = Path(str(entry)).expanduser()
+        out.append((p if p.is_absolute() else root / p).resolve())
+    return out
+
+
 def load_config(path: str | Path) -> Dict[str, Any]:
     """Load system.yaml and merge over defaults. Keeps source path in `_root`."""
     path = Path(path).resolve()
@@ -159,8 +241,7 @@ def load_config(path: str | Path) -> Dict[str, Any]:
     cfg["_user"] = copy.deepcopy(user_cfg)
     cfg["_root"] = str(path.parent)
     cfg["_config_path"] = str(path)
-    if not cfg["input"]["pdb"]:
-        raise ValueError(f"input.pdb is required in {path}")
+    _check_input(cfg, user_cfg, path)
     omm = cfg["md"]["openmm"]
     for key, value, allowed in (("md.engine", cfg["md"]["engine"], ("pmemd", "sander", "openmm")),
                                 ("md.openmm.platform", omm["platform"],

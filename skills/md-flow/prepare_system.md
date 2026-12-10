@@ -116,6 +116,54 @@ residues it cannot type, pp.225–229) and AmberTools 26's interactive `proprep`
 disulfides and metal coordination, writes tleap input) can prepare the structure; mdflow
 calls neither, so read their output before it becomes `input.pdb`.
 
+## system built elsewhere (`input.parm7`)
+
+A solvated, neutral AMBER topology that another tool built is given with its
+coordinates in place of `input.pdb`. Examples are the output of a tleap script
+and a topology with inter-residue bonds other than disulfides, which `prepare`
+does not build.
+
+```yaml
+input:
+  parm7: built/system.parm7
+  rst7: built/system.rst7       # one file, or one per replica: [a.rst7, b.rst7, c.rst7]
+  start: minimize               # the stage that starts from these coordinates
+```
+
+`prepare` builds nothing for this input. It checks the files and copies them
+unchanged to `a_top/complex.parm7` and `a_top/complex.rst7` (`complex.repNN.rst7`
+for a list). With `input.rst7` it also writes `a_top/complex.pdb`, for looking up
+residue numbers. `a_top/prepare_summary.json` records the SHA-256 of each input
+file, and a later run with changed input files stops until `prepare` is redone
+with `--force`. Either `forcefield` or `solvent` together with `input.parm7` is
+an error.
+
+The checks stop on:
+
+- a topology in CHARMM (chamber) or AMOEBA format;
+- coordinates whose atom count differs from the topology's, or without a
+  periodic box;
+- a net charge whose absolute value is 0.001 e or more;
+- with `start: minimize` or `equilibrate`, water or a salt ion before a solute
+  residue, because the positional-restraint mask is `:1-N`;
+- with `start: rest_pr`, `pre_pr` or `production`, a restart without velocities.
+
+| `input.start` | coordinates | stages that run after `prepare` |
+|---|---|---|
+| `minimize` (default) | the system as built | all |
+| `equilibrate` | a minimized structure | equilibration onward. The gate measures the solute CA RMSD from these coordinates instead of `b_min/min2.rst7` |
+| `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with velocities | that stage onward. The gate is skipped, and `mdflow gate` stops because there is no equilibration to check |
+| `mmpbsa` | `input.trajectory` (NetCDF; one file, or one per replica) in place of `input.rst7` | MM/PBSA on that trajectory |
+
+`rest_pr` and `pre_pr` run only with restraints, so `start: rest_pr` or
+`pre_pr` without `restraints.distance` is an error. A list in `input.rst7` or
+`input.trajectory` has one file per replica, in the order of the replicas, and
+loading the config stops unless its length equals `replicas`. With
+`start: rest_pr`, `pre_pr` or `production`, give such a list: a single file
+starts every replica from the same coordinates and velocities. A parm7 carries
+no chain IDs, so write restraint atoms without a chain prefix (`":311@C1"`) and
+choose the MM/PBSA ligand with `mmpbsa.ligand_mask` (`run_mmpbsa.md`).
+
 ## known footguns
 
 - `tleap` `solvateBox mol OPCBOX 10` works in most cases. If you hit

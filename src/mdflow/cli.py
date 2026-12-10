@@ -97,7 +97,8 @@ def init(name: str, with_cofactor: bool, workdir: Optional[str]) -> None:
 
 
 _STAGE_HELP = {
-    "prepare": "Run a_top: tleap + gmx genion -> complex.{parm7,rst7,pdb}.",
+    "prepare": "Run a_top: tleap + gmx genion -> complex.{parm7,rst7,pdb}. With input.parm7: "
+               "check the given system and copy it.",
     "minimize": "Run b_min.",
     "equilibrate": "Run c_eq.",
     "rest_pr": "Run d_rest_pr (full-strength restraints, no positional restraints).",
@@ -253,6 +254,9 @@ def submit(config_path: str, workdir: Optional[str], site_override: Optional[str
     wdir = _workdir(cfg, workdir)
     cfg_abs = Path(config_path).resolve()
     stages = from_stage or "all"
+    # stages before input.start do not run, so their tools are not required of the job
+    entry = pipeline.STAGES.index(cfgmod.entry_stage(cfg))
+    skip = tuple(s for s in pipeline.STAGES[1:entry])
     from .render import atomic_write_text
     sched = site.get("scheduler", "local")
     rc = 0
@@ -262,7 +266,8 @@ def submit(config_path: str, workdir: Optional[str], site_override: Optional[str
         script = render_submit_script(site, wdir, cfg_abs, jobname=name, stages=stages,
                                       replica=r, engine=cfg["md"].get("engine", "pmemd"),
                                       to_stage=to_stage,
-                                      nonbonded=cfg["md"]["openmm"]["nonbonded"])
+                                      nonbonded=cfg["md"]["openmm"]["nonbonded"],
+                                      skip=skip, build=not cfg["input"].get("parm7"))
         out_path = wdir / f"submit_{name}.sh"
         atomic_write_text(out_path, script)
         out_path.chmod(0o755)

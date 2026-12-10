@@ -104,6 +104,12 @@ def parm_residue_names(parm_path: str | Path) -> List[str]:
     return names
 
 
+def parm_solute_residue_count(parm_path: str | Path) -> int:
+    """Residues of a parm7 whose name is not water or a salt ion: the solute count
+    of a topology that has no input structure to count it from (input.parm7)."""
+    return sum(1 for name in parm_residue_names(parm_path) if not is_solvent(name))
+
+
 def check_solute_prefix(parm_path: str | Path, n_solute: int) -> None:
     """The positional-restraint mask is `:1-{n_solute}`, so none of the first `n_solute`
     residues of the topology may be a solvent or salt ion. tleap keeps the input order of
@@ -478,7 +484,10 @@ def derive_mmpbsa_masks(
         raise ValueError("MM/PBSA stripping leaves an empty receptor or ligand")
     if set(receptor_indices) | set(ligand_indices) != {i for i, _, _ in layout}:
         raise ValueError("MM/PBSA receptor and ligand must cover every retained residue")
+    return _mmpbsa_masks(receptor_indices, ligand_indices, len(layout))
 
+
+def _mmpbsa_masks(receptor_indices: List[int], ligand_indices: List[int], n_solute: int) -> Dict:
     def _mask(indices):
         ranges = []
         for index in indices:
@@ -494,5 +503,43 @@ def derive_mmpbsa_masks(
         "ligand_max": max(ligand_indices),
         "receptor_mask": _mask(receptor_indices),
         "ligand_mask": _mask(ligand_indices),
-        "n_solute_residues": len(layout),
+        "n_solute_residues": n_solute,
     }
+
+
+def mmpbsa_masks_from_ligand_mask(topology, ligand_mask: str | None, strip_mask: str) -> Dict:
+    """Residue masks for the solvent-stripped complex of a topology without chain
+    IDs (input.parm7): `ligand_mask` selects the ligand residues in the full
+    topology, and everything else the strip mask keeps is the receptor."""
+    if not ligand_mask:
+        raise ValueError("mmpbsa.ligand_mask is required with input.parm7: the AMBER mask of the "
+                         "ligand residues in the topology, e.g. ':291'")
+    from parmed.amber.mask import AmberMask
+    stripped = AmberMask(topology, strip_mask).Selection()
+    ligand = AmberMask(topology, ligand_mask).Selection()
+    receptor_indices, ligand_indices = [], []
+    for residue in topology.residues:
+        gone = [bool(stripped[a.idx]) for a in residue.atoms]
+        chosen = [bool(ligand[a.idx]) for a in residue.atoms]
+        if any(gone) and not all(gone):
+            raise ValueError(f"MM/PBSA strip mask removes part of residue {residue.idx + 1}; "
+                             "partial residue stripping is unsupported")
+        if any(chosen) and not all(chosen):
+            raise ValueError(f"mmpbsa.ligand_mask {ligand_mask!r} selects part of residue "
+                             f"{residue.idx + 1} ({residue.name}); select whole residues")
+        if all(gone):
+            if any(chosen):
+                raise ValueError(f"mmpbsa.ligand_mask {ligand_mask!r} selects residue {residue.idx + 1} "
+                                 f"({residue.name}), which mmpbsa.strip_mask {strip_mask!r} removes")
+            continue
+        if is_solvent(residue.name):
+            raise ValueError(f"mmpbsa.strip_mask {strip_mask!r} keeps the solvent or salt-ion residue "
+                             f"{residue.idx + 1} ({residue.name}); add its name to mmpbsa.strip_mask")
+        index = len(receptor_indices) + len(ligand_indices) + 1
+        (ligand_indices if all(chosen) else receptor_indices).append(index)
+    if not ligand_indices:
+        raise ValueError(f"mmpbsa.ligand_mask {ligand_mask!r} selects no atom of the topology")
+    if not receptor_indices:
+        raise ValueError(f"mmpbsa.ligand_mask {ligand_mask!r} selects every residue the strip mask "
+                         "keeps, so no receptor is left")
+    return _mmpbsa_masks(receptor_indices, ligand_indices, len(receptor_indices) + len(ligand_indices))

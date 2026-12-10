@@ -107,6 +107,35 @@ $ grep restraintmask rep01/c_eq/md1.in
   ntr=1, restraintmask=':1-234 & !@H=', restraint_wt=10.0,
 ```
 
+### 別のツールで構築した系：`input.parm7` と `input.rst7`
+
+mdflow は別のツールで構築した系の計算も実行することができます。その AMBER のトポロジーと座標を、`input.pdb` の代わりに `input.parm7` と `input.rst7` で指定します。
+
+```yaml
+input:
+  parm7: built/system.parm7
+  rst7: built/system.rst7     # or one file per replica: [a.rst7, b.rst7, c.rst7]
+mmpbsa:
+  ligand_mask: ":311"         # AMBER mask of the ligand residues; the rest of the solute is the receptor
+```
+
+AMBER 力場を使用し、溶媒和と中和が済んでいる系が必要です。たとえば、自作の tleap スクリプトで構築した系や、`prepare` では構築できない、ジスルフィド結合以外の残基間結合を含む系です（[既知の制限](#既知の制限)）。`prepare` はファイルを検査し、内容を変更せずに `a_top/complex.parm7` と `a_top/complex.rst7` へコピーします。以降のステージは、mdflow が構築した系の場合と同じように実行されます。検査では、CHARMM 形式（chamber）または AMOEBA 形式のトポロジー、原子数がトポロジーの原子数と異なる座標、周期境界のボックスの情報を含まない座標、絶対値が 0.001 e 以上の正味電荷のいずれかがあると停止します。`forcefield` と `solvent` は完成済みのトポロジーには作用しないため、どちらか一方でも `input.parm7` と併せて設定するとエラーになります。
+
+`input.start` には渡した座標から開始するステージを指定します。mdflow は `prepare` の次にそのステージを実行します。その間のステージは実行されず、`mdflow status` には skipped と表示されます。
+
+| `input.start` | 座標 | `prepare` の後に実行されるステージ |
+|---|---|---|
+| `minimize`（デフォルト） | 構築したままの系 | すべて |
+| `equilibrate` | エネルギー最小化後の構造 | 平衡化以降。gate はこの座標を基準に溶質 CA RMSD を計算します |
+| `rest_pr`、`pre_pr`、`production` | 平衡化済みの系のリスタートファイル（速度を含む） | そのステージ以降。平衡化の判定（gate）は行いません |
+| `mmpbsa` | `input.rst7` の代わりに `input.trajectory`（NetCDF） | そのトラジェクトリに対する MM/PBSA |
+
+位置拘束マスクが前述のとおり `:1-{n_solute_residues} & !@H=` であるため、`minimize` と `equilibrate` では、トポロジー内で溶質残基が先頭に並んでいる必要があります。水と前述の塩イオンを除くトポロジーのすべての残基が、残基数に数えられます。溶質残基より前に水や塩イオンがあると、`prepare` は停止します。
+
+`input.rst7` と `input.trajectory` のリストには、レプリカの順に、レプリカごとのファイルを 1 つずつ指定します。リストの長さが最上位のキー `replicas` の値（デフォルトは 3）と一致しないと、mdflow は停止します。ファイルを 1 つだけ指定すると、すべてのレプリカでそのファイルが使用されます。`rest_pr`、`pre_pr`、`production` では、すべてのレプリカが同じ座標と速度から開始することになるため、リストを指定してください。トラジェクトリが 1 つの場合は `replicas: 1` を設定してください。
+
+parm7 には鎖 ID がありません。そのため、`receptor_chains` と `ligand_chains` の代わりに `mmpbsa.ligand_mask` を使用し、拘束の原子は鎖の接頭辞を付けずに（`":311@C1"`）、トポロジーの残基番号で指定します。`input.rst7` を指定した場合は `prepare` が `a_top/complex.pdb` も書き出すので、残基番号はこのファイルで調べることができます。
+
 ### 拘束：2 原子なら距離、3 原子なら角度
 
 ```yaml
@@ -142,7 +171,7 @@ restraints:
 
 ## 対象：AMBER 力場に限定
 
-本パッケージは **AMBER 系力場**（タンパク質は `ff19SB`、リガンドはデフォルトで `GAFF2` / ABCG2、水は `OPC`）を対象とし、`pmemd`、`sander`、OpenMM のいずれかで MD を実行して `MMPBSA.py` で解析します。GROMACS と CHARMM は代替の MD エンジンとしては意図的に組み込んでいません。MM/PBSA はもともと AMBER に備わっている手法であり、独自の入力を要するエンジンを追加すると、テンプレート・拘束・トポロジーの管理対象が倍増する割に得られる利点が小さいためです。
+本パッケージは **AMBER 系力場**（タンパク質は `ff19SB`、リガンドはデフォルトで `GAFF2` / ABCG2、水は `OPC`）を対象とし、`pmemd`、`sander`、OpenMM のいずれかで MD を実行して `MMPBSA.py` で解析します。GROMACS と CHARMM は代替の MD エンジンとしては意図的に組み込んでいません。MM/PBSA はもともと AMBER に備わっている手法であり、独自の入力を要するエンジンを追加すると、テンプレート・拘束・トポロジーの管理対象が倍増する割に得られる利点が小さいためです。別のツールで AMBER 力場を用いて構築した系は、[`input.parm7`](#別のツールで構築した系inputparm7-と-inputrst7) で指定します。
 
 必要に応じて RESP や AM1-BCC も使用できます。GAFF2/RESP とするか、`forcefield.general: gaff` を指定して、文書に記載した GAFF/AM1-BCC の組み合わせを使用してください。各モデルの電荷・原子タイプ・結合パラメータは、組にしたまま使用します。RESP の HF/ESP 計算を PySCF で行い、続けて AmberTools の `resp` で処理することも可能ですが、バックエンド間の同等性を主張するには、事前に表面の格子点をそろえて出力を検証する必要があります。準備の手順は `skills/md-flow/forcefield_setup.md` を参照してください。
 
@@ -188,7 +217,7 @@ CUDA ビルドのバイナリは、カーネルがコンパイルされた対象
 - **gate の合否は出力間隔に左右されます。** 拘束記録の検査では、平衡化の各ステージを少なくとも `ntwx` ステップ実行する必要があります（最初の記録はステップ `ntwx` で出力されます）。また、デフォルトのステージ構成では `ntwx` が約 7000 を超えると 50 フレームの検査に通りません（5000 なら 80 フレーム保存されます）。短いテストでは `md.gate.enabled: false` を設定してください。
 - **gate の判定は再開のたびに再実行されます。** 判定には `c_eq/md*.nc` と cpptraj を使うため、平衡化のトラジェクトリを削除していると再開時にここで停止します（この場合は gate を無効にして再開してください）。最終温度は 1 点のみの値であるため、数千原子の系では偶然不合格になることがあります。溶質の CA RMSD（上限 2 Å）は、平衡化の最終構造と最小化後の構造を比較した値です。
 - **拘束の `comment` を変えただけでも** `disang.rst` が変化するため、完了済みのステージで再開が拒否されます。
-- **ジスルフィド結合は入力で宣言されている場合にのみ作成されます**（PDB の `SSBOND`、または mmCIF の `struct_conn` 内の `disulf`）。`prepare` は対象の Cys を `CYX` に改名し、対ごとに tleap の `bond` を記述します。最終的なトポロジーで S–S 結合の数が対の数と一致しない場合や、2.5 Å を超える S–S 結合がある場合は停止します。ジスルフィド結合が宣言されていない 2 つの Cys は、遊離 Cys のままになります。それ以外の残基間結合（PDB の `LINK`、mmCIF の `covale`、残基間の `CONECT`）は拒否されます。これらを含む入力には、別途作成して結合を検証した AMBER トポロジーを使用してください。金属の `LINK` は明示的に解決する必要があります。mmCIF の金属配位の注記は共有結合としては扱われません。
+- **ジスルフィド結合は入力で宣言されている場合にのみ作成されます**（PDB の `SSBOND`、または mmCIF の `struct_conn` 内の `disulf`）。`prepare` は対象の Cys を `CYX` に改名し、対ごとに tleap の `bond` を記述します。最終的なトポロジーで S–S 結合の数が対の数と一致しない場合や、2.5 Å を超える S–S 結合がある場合は停止します。ジスルフィド結合が宣言されていない 2 つの Cys は、遊離 Cys のままになります。それ以外の残基間結合（PDB の `LINK`、mmCIF の `covale`、残基間の `CONECT`）は拒否されます。これらを含む入力には、別途作成して結合を検証した AMBER トポロジーを使用し、`input.parm7` で指定してください。金属の `LINK` は明示的に解決する必要があります。mmCIF の金属配位の注記は共有結合としては扱われません。
 - **`--force` による再実行（各ステージまたは `prepare`）が中断した場合は**、再開前に改めて `--force` でやり直す必要があります。mdflow は出力を変更する前に `.recompute_incomplete.json` を書き出し、そのステージの以前の生成物とログを `.previous/run-*/` に退避します。このマーカーは、すべての native 出力と production の連結（該当する場合）が検証に通るまで、`--from` より前の前提となるステージも含めて再利用を抑止します。再利用する各セグメントでは、`run_record.jsonl` の最新の記録にあるハッシュが、現在のトポロジーおよび前ステージのリスタートファイルのハッシュと一致している必要があります。この記録がないか内容が変わっている場合は、ステージに応じた強制再実行コマンドを表示して停止します。また、SIGKILL で停止した `prepare` は `a_top/.prepare.lock` を残します。次の実行は 2 時間待機したあと、ロックファイルのパスを報告します。
 - 作業ディレクトリ、gmx のパス、ユーザー指定のファイル名に**空白やシェルの特殊文字**（`$(`）が含まれると、投入スクリプト、cpptraj の入力、LEaP で不具合が生じます。
 - **`solvent.ion_pos` / `ion_neg` に Na⁺/Cl⁻ 以外を指定すると**、デフォルトのイオンに対する名前の変更やマスク処理は適用されません。
@@ -243,7 +272,7 @@ Codex では、2 つの skill を `~/.agents/skills/` にコピーするか、�
 | ファイル | 内容 |
 | --- | --- |
 | `SKILL.md` | 対象範囲、科学的な選択、実行、結果の解釈 |
-| `prepare_system.md` | a_top：tleap + gmx、入力要件 |
+| `prepare_system.md` | a_top：tleap + gmx、入力要件、別のツールで構築した系 |
 | `forcefield_setup.md` | デフォルトの GAFF2 + ABCG2／オプションの RESP と AM1-BCC／HF–ESP バックエンドの要件／コミュニティの準備用データベース |
 | `run_md.md` | b_min〜f_pr、rest_pr / pre_pr、レプリカ、再開、GPU の事前確認、検証 |
 | `engines.md` | pmemd、sander、OpenMM、cuPotential：各エンジンの実行対象、入力の対応、相違点、要件 |

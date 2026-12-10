@@ -31,7 +31,9 @@ def inputs_fingerprint(cfg: Dict, parm: Path, traj: Path) -> Dict:
             return []
         st = Path(p).stat()
         return [st.st_size, st.st_mtime_ns]
-    return {"mmpbsa": json.loads(json.dumps(cfg["mmpbsa"], sort_keys=True, default=str)),
+    # an unset ligand_mask stays out, so that results made before the key existed still match
+    settings = {k: v for k, v in cfg["mmpbsa"].items() if not (k == "ligand_mask" and v is None)}
+    return {"mmpbsa": json.loads(json.dumps(settings, sort_keys=True, default=str)),
             "parm7": stat(parm), "trajectory": [Path(traj).name, *stat(traj)]}
 
 
@@ -95,20 +97,25 @@ def frame_range(mb: Dict, n_traj: int) -> tuple[int, int, int]:
 
 
 def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
-               cif_or_pdb: Path) -> Dict[str, str]:
+               cif_or_pdb: Path | None) -> Dict[str, str]:
+    """`cif_or_pdb` is the input structure whose chains name receptor and ligand,
+    or None for a topology that has none (input.parm7: mmpbsa.ligand_mask)."""
     workdir = Path(workdir).resolve()
     e_mm = workdir / "g_mmpbsa"
     e_mm.mkdir(parents=True, exist_ok=True)
 
     mb = cfg["mmpbsa"]
     top = load_topology(parm)
-    masks = pdblib.derive_mmpbsa_masks(
-        cif_or_pdb,
-        receptor_chains=mb.get("receptor_chains"),
-        ligand_chains=mb.get("ligand_chains"),
-        receptor_extra_resnames=mb.get("receptor_extra"),
-        topology=top, strip_mask=mb["strip_mask"],
-    )
+    if cif_or_pdb is None:
+        masks = pdblib.mmpbsa_masks_from_ligand_mask(top, mb.get("ligand_mask"), mb["strip_mask"])
+    else:
+        masks = pdblib.derive_mmpbsa_masks(
+            cif_or_pdb,
+            receptor_chains=mb.get("receptor_chains"),
+            ligand_chains=mb.get("ligand_chains"),
+            receptor_extra_resnames=mb.get("receptor_extra"),
+            topology=top, strip_mask=mb["strip_mask"],
+        )
 
     method = mb.get("method", "gb")
     if method not in ("gb", "pb"):

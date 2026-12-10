@@ -19,6 +19,7 @@ Do not substitute an inhibitor or product for the requested substrate.
   conformers, missing residues, termini, disulfides, and topology atom mapping.
   Stop on unsupported bonds or absent parameters rather than silently deleting
   the affected molecule. Metal bonding cannot be inferred from proximity alone.
+  A system built with another tool is given as `input.parm7` and `input.rst7`.
 - Read [forcefield_setup.md](forcefield_setup.md) for the default GAFF2/ABCG2
   setup for organic substrates and optional RESP or AM1-BCC routes. Use
   [mdflow-parameters](../mdflow-parameters/SKILL.md) when

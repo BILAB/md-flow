@@ -185,6 +185,60 @@ $ grep restraintmask rep01/c_eq/md1.in
   ntr=1, restraintmask=':1-234 & !@H=', restraint_wt=10.0,
 ```
 
+### system built elsewhere: `input.parm7` and `input.rst7`
+
+mdflow also runs a system that another tool built. Give its AMBER topology and
+coordinates as `input.parm7` and `input.rst7` in place of `input.pdb`:
+
+```yaml
+input:
+  parm7: built/system.parm7
+  rst7: built/system.rst7     # or one file per replica: [a.rst7, b.rst7, c.rst7]
+mmpbsa:
+  ligand_mask: ":311"         # AMBER mask of the ligand residues; the rest of the solute is the receptor
+```
+
+The system must be solvated and neutral and use an AMBER force field. Examples
+are a system from your own tleap script and one with inter-residue bonds other
+than disulfides, which `prepare` does not build ([known limits](#known-limits)).
+`prepare` checks the files and copies them unchanged to `a_top/complex.parm7`
+and `a_top/complex.rst7`, and the later stages run as they do on a system that
+mdflow built. The check stops on a topology in CHARMM (chamber) or AMOEBA
+format, on coordinates whose atom count differs from the topology's, on
+coordinates without a periodic box, and on a net charge whose absolute value is
+0.001 e or more. `forcefield` and `solvent` have no effect on a finished
+topology, so setting either of them together with `input.parm7` is an error.
+
+`input.start` names the stage that starts from the given coordinates. mdflow
+runs `prepare` and then that stage; the stages between them do not run, and
+`mdflow status` shows them as skipped.
+
+| `input.start` | coordinates | stages that run after `prepare` |
+|---|---|---|
+| `minimize` (default) | the system as built | all |
+| `equilibrate` | a minimized structure | equilibration onward. The gate measures the solute CA RMSD from these coordinates |
+| `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with velocities | that stage onward, without the equilibration gate |
+| `mmpbsa` | `input.trajectory` (NetCDF) in place of `input.rst7` | MM/PBSA on that trajectory |
+
+With `minimize` or `equilibrate`, the solute residues must come first in the
+topology, because the positional-restraint mask is
+`:1-{n_solute_residues} & !@H=` as above. The count is every residue of the
+topology that is neither water nor one of those salt ions, and `prepare` stops
+if water or a salt ion precedes a solute residue.
+
+A list in `input.rst7` or `input.trajectory` has one file per replica, in the
+order of the replicas, and mdflow stops unless its length equals the value of
+the top-level `replicas` key (3 by default). A single file is used for every
+replica. With `rest_pr`, `pre_pr` or `production`, that starts every replica
+from the same coordinates and velocities, so give a list there; with a single
+trajectory, set `replicas: 1`.
+
+A parm7 carries no chain IDs. `mmpbsa.ligand_mask` therefore takes the place of
+`receptor_chains` and `ligand_chains`, and restraint atoms are written without a
+chain prefix (`":311@C1"`), with the residue numbers of the topology. With
+`input.rst7`, `prepare` also writes `a_top/complex.pdb`, in which these numbers
+can be looked up.
+
 ### restraints: two atoms give a distance, three give an angle
 
 ```yaml
@@ -233,7 +287,8 @@ This package targets the **AMBER force-field family** (`ff19SB` for protein,
 or OpenMM and analyzed with `MMPBSA.py`. GROMACS and CHARMM are intentionally not
 wrapped as alternative MD engines — MM/PBSA is canonically AMBER-native and
 adding an engine that needs its own inputs would double the template /
-restraint / topology surface for marginal gain.
+restraint / topology surface for marginal gain. A system that another tool built
+in an AMBER force field is given as [`input.parm7`](#system-built-elsewhere-inputparm7-and-inputrst7).
 
 RESP and AM1-BCC remain available when requested. Use GAFF2/RESP, or the
 documented GAFF/AM1-BCC combination with `forcefield.general: gaff`; keep
@@ -324,8 +379,9 @@ What can still stop or mislead a run, and what to do about it.
   each pair and stops unless the final topology has exactly that many S–S bonds, each at
   most 2.5 Å. An undeclared disulfide stays two free Cys. Other inter-residue bonds
   (PDB `LINK`, mmCIF `covale`, inter-residue `CONECT`) are rejected: use a separately
-  prepared, bond-validated AMBER topology for those inputs. A metal LINK must be resolved
-  explicitly; an mmCIF metal-coordination annotation is not a covalent bond.
+  prepared, bond-validated AMBER topology for those inputs and give it as
+  `input.parm7`. A metal LINK must be resolved explicitly; an mmCIF
+  metal-coordination annotation is not a covalent bond.
 - **An interrupted `--force` rerun** (a stage, or `prepare`) must be redone with `--force`
   before resuming. Before changing outputs, mdflow writes `.recompute_incomplete.json` and
   archives previous stage artifacts and logs under that stage's `.previous/run-*/`.
@@ -408,7 +464,7 @@ For Codex, copy both bundles into `~/.agents/skills/` or import the repository's
 | file | scope |
 | --- | --- |
 | `SKILL.md` | scope, scientific choices, execution, and result interpretation |
-| `prepare_system.md` | a_top: tleap + gmx, input requirements |
+| `prepare_system.md` | a_top: tleap + gmx, input requirements, systems built elsewhere |
 | `forcefield_setup.md` | GAFF2 + ABCG2 default / optional RESP and AM1-BCC / HF–ESP backend requirements / community prep DBs |
 | `run_md.md` | b_min through f_pr; rest_pr / pre_pr; replicas; resuming; GPU preflight; verification |
 | `engines.md` | pmemd, sander, OpenMM and cuPotential: what each runs, input mapping, differences, requirements |

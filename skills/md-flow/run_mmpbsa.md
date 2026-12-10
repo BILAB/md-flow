@@ -59,6 +59,15 @@ emitted masks. Partial-residue stripping, overlapping receptor/ligand
 selections, and retained residues without an unambiguous source-chain mapping
 are rejected.
 
+A system given as `input.parm7` has no chain IDs. Set `mmpbsa.ligand_mask` to an
+AMBER mask of the ligand residues in the solvated topology, for example `":311"`
+or `":LIG"`; every other residue that `strip_mask` keeps is the receptor.
+`receptor_chains`, `ligand_chains` and `receptor_extra` are errors with
+`input.parm7`. A mask that selects part of a residue, a stripped residue or no
+residue is rejected, and so is a system in which water or salt ions remain after
+stripping. To run MM/PBSA alone on the trajectory of another run, set
+`input.start: mmpbsa` and `input.trajectory` (`prepare_system.md`).
+
 ## igb / radii pairings
 
 | `igb` | model | recommended `radii` |

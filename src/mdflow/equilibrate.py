@@ -56,9 +56,10 @@ def _engine(cfg: Dict | None = None) -> List[str]:
 
 
 def run_equilibrate(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
-                    cif_or_pdb: Path, force: bool = False, replica: int = 1) -> Path:
+                    cif_or_pdb: Path | None, force: bool = False, replica: int = 1) -> Path:
     """Run md1..mdN. Unless `force`, stages whose pmemd run already finished are
-    kept and the run resumes at the first unfinished stage."""
+    kept and the run resumes at the first unfinished stage. `cif_or_pdb` is the
+    input structure, or None for a topology that has none (input.parm7)."""
     workdir = Path(workdir).resolve()
     c_eq = workdir / "c_eq"
     c_eq.mkdir(parents=True, exist_ok=True)
@@ -68,7 +69,8 @@ def run_equilibrate(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
     # residues: crystal waters carried in the input would otherwise extend the
     # mask over waters and, after tleap renumbering, the first ions. Solvent
     # follows the solute in every tleap-written topology, so `:1-{n}` stays contiguous.
-    n_solute = pdblib.solute_residue_count(cif_or_pdb)
+    n_solute = (pdblib.solute_residue_count(cif_or_pdb) if cif_or_pdb is not None
+                else pdblib.parm_solute_residue_count(parm))
     pdblib.check_solute_prefix(parm, n_solute)
     restraint_mask = eq["restraint_mask_template"].format(n_solute_residues=n_solute)
     print(f"[mdflow] equilibrate: {n_solute} solute residues -> restraintmask '{restraint_mask}'",

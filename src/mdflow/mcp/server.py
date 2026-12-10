@@ -71,7 +71,8 @@ def build_server() -> Server:
             Tool(name="status", description="Report which stages have produced expected outputs.",
                  inputSchema=SCHEMA_CONFIG),
             Tool(name="prepare",
-                 description="Run a_top: tleap solvate + gmx genion → complex.parm7/.rst7/.pdb.",
+                 description="Run a_top: tleap solvate + gmx genion → complex.parm7/.rst7/.pdb. "
+                             "With input.parm7: check and copy the given system.",
                  inputSchema=SCHEMA_CONFIG),
             Tool(name="minimize", description="Run b_min two-stage minimization.",
                  inputSchema=SCHEMA_CONFIG),

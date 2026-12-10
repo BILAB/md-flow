@@ -192,7 +192,12 @@ def _sha256(path: Path) -> str:
 
 def prepare_fingerprint(cfg: Dict) -> Dict:
     """What a_top was built from: the forcefield and solvent settings and the
-    contents of the input structure and custom parameter files."""
+    contents of the input structure and custom parameter files; for input.parm7,
+    the contents of the topology and of the coordinates."""
+    if cfg["input"].get("parm7"):
+        from .config import input_files
+        return {"parm7_sha256": _sha256(input_files(cfg, "parm7")[0]),
+                "rst7_sha256": [_sha256(p) for p in input_files(cfg, "rst7")]}
     root = Path(cfg["_root"])
 
     def _resolve(entry: str) -> Path:
@@ -228,6 +233,147 @@ def check_prepare_reuse(cfg: Dict, a_top: Path) -> None:
         raise RuntimeError(
             f"{a_top} was built from different {', '.join(changed)} than system.yaml now "
             f"gives. To rebuild it run {redo_cmd('prepare')}, or restore the old settings.")
+
+
+# ---------------------------------------------------------------------------
+# input.parm7: a system built elsewhere is checked and copied, not built
+# ---------------------------------------------------------------------------
+
+def input_coordinates(a_top: Path, replica: int = 1) -> Path:
+    """The coordinates the first MD stage of `replica` starts from: its own
+    complex.repNN.rst7 when input.rst7 lists one file per replica, else complex.rst7."""
+    own = Path(a_top) / f"complex.rep{int(replica):02d}.rst7"
+    return own if own.is_file() else Path(a_top) / "complex.rst7"
+
+
+def input_trajectory(cfg: Dict, replica: int = 1) -> Path:
+    """The trajectory `input.trajectory` names for `replica` (start: mmpbsa)."""
+    from .config import input_files
+    files = input_files(cfg, "trajectory")
+    return files[int(replica) - 1] if len(files) > 1 else files[0]
+
+
+def _parm7_flags(parm: Path) -> set:
+    flags = set()
+    with open(parm, "r", errors="replace") as fh:
+        for line in fh:
+            if line.startswith("%FLAG"):
+                flags.add(line.split()[1])
+    return flags
+
+
+def _restart_info(path: Path) -> Dict:
+    """Atom count, box and whether velocities are present, for an ASCII or NetCDF restart."""
+    _evict_amber_parmed()
+    from parmed.amber import Rst7  # type: ignore
+    try:
+        rst = Rst7.open(str(path))
+    except Exception as exc:
+        raise ValueError(f"{path}: not an AMBER restart or coordinate file ({exc})") from exc
+    return {"atoms": int(rst.natom), "velocities": bool(rst.hasvels),
+            "box": [float(x) for x in rst.box] if rst.hasbox else None}
+
+
+def require_velocities(rst: Path, stage: str) -> None:
+    """rest_pr, pre_pr and production continue a run (irest=1), so the restart
+    that input.start hands them must carry velocities."""
+    if stage in ("rest_pr", "pre_pr", "production") and not _restart_info(rst)["velocities"]:
+        raise ValueError(f"{rst} has no velocities, but input.start: {stage} continues a run "
+                         f"(irest=1). Give the restart of an equilibrated run, or start at "
+                         f"minimize or equilibrate")
+
+
+def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) -> Dict:
+    """Fail on what would otherwise surface in a later stage, or not at all: a
+    force field mdflow has not been validated with, a topology and coordinates of
+    different systems, no periodic box, a net charge, a restart without velocities
+    for a stage that continues a run."""
+    from .config import entry_stage
+    if not parm.is_file() or parm.stat().st_size == 0:
+        raise FileNotFoundError(f"input.parm7 is missing or empty: {parm}")
+    flags = _parm7_flags(parm)
+    if "CTITLE" in flags or any(f.startswith("CHARMM_") for f in flags):
+        raise ValueError(f"{parm} is a CHARMM-format (chamber) topology. mdflow is validated with the "
+                         f"AMBER force fields only and does not run it")
+    if any(f.startswith("AMOEBA_") for f in flags):
+        raise ValueError(f"{parm} is an AMOEBA topology, which mdflow does not run")
+    if "POINTERS" not in flags:
+        raise ValueError(f"{parm} is not an AMBER parm7 (no %FLAG POINTERS)")
+    _evict_amber_parmed()
+    import parmed as pmd  # type: ignore
+    top = pmd.load_file(str(parm))
+    natom = len(top.atoms)
+    charge = float(sum(a.charge for a in top.atoms))
+    names = [r.name for r in top.residues]
+    n_solute = sum(1 for n in names if not pdblib.is_solvent(n))
+    start = entry_stage(cfg)
+    summary: Dict = {"input": "parm7", "atoms": natom, "residues": len(names),
+                     "solute_residues": n_solute, "net_charge": round(charge, 4),
+                     "WAT": names.count("WAT"), "start": start, "coordinates": {}}
+    for src in rsts:
+        if not src.is_file():
+            raise FileNotFoundError(f"input.rst7 not found: {src}")
+        info = _restart_info(src)
+        if info["atoms"] != natom:
+            raise ValueError(f"{src} has {info['atoms']} atoms, {parm.name} has {natom}: they are "
+                             f"not the same system")
+        if info["box"] is None:
+            raise ValueError(f"{src} has no box. mdflow runs periodic systems only; solvate the "
+                             f"system and save the coordinates with the box")
+        require_velocities(src, start)
+        summary["coordinates"][str(src)] = info      # by path: replicas may share a file name
+    for src in trajs:
+        if not src.is_file():
+            raise FileNotFoundError(f"input.trajectory not found: {src}")
+        from .completion import trajectory_summary
+        summary["coordinates"][str(src)] = {"atoms": natom, "frames": len(trajectory_summary(src, natom))}
+    # The same neutrality bound as prepare's own topology and the equilibration gate.
+    if abs(charge) >= 1e-3:
+        raise ValueError(f"{parm} is not neutral (net charge {charge:.4f}). Add counter-ions when "
+                         f"building the system")
+    if start in ("minimize", "equilibrate"):
+        pdblib.check_solute_prefix(parm, n_solute)
+    return summary
+
+
+def import_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
+    """prepare for input.parm7: check the system built elsewhere and copy it to
+    {workdir}/a_top/complex.parm7 and complex.rst7 (complex.repNN.rst7 when
+    input.rst7 lists one file per replica). Nothing is built or changed."""
+    from .config import input_files
+    workdir = Path(workdir).resolve()
+    a_top = workdir / "a_top"
+    a_top.mkdir(parents=True, exist_ok=True)
+    parm = input_files(cfg, "parm7")[0]
+    rsts = input_files(cfg, "rst7")
+    trajs = input_files(cfg, "trajectory")
+    for src in [parm, *rsts]:
+        if a_top in src.parents:
+            raise ValueError(f"{src} lies in {a_top}, which prepare rewrites; keep the input files "
+                             f"outside a_top")
+    summary = _check_imported(cfg, parm, rsts, trajs)
+    summary["source"] = {"parm7": str(parm), "rst7": [str(p) for p in rsts],
+                         "trajectory": [str(p) for p in trajs]}
+    summary["built_from"] = prepare_fingerprint(cfg)
+    print(f"[mdflow] prepare: imported {summary}", flush=True, file=sys.stderr)
+
+    begin_recompute(a_top, stage="prepare")
+    targets = (["complex.rst7"] if len(rsts) == 1
+               else [f"complex.rep{i:02d}.rst7" for i in range(1, len(rsts) + 1)])
+    for src, name in zip(rsts, targets):
+        shutil.copy2(src, a_top / name)
+    if rsts:
+        # for looking up residue indices; the stages read the parm7 and rst7 only
+        _evict_amber_parmed()
+        import parmed as pmd  # type: ignore
+        pmd.load_file(str(parm), xyz=str(rsts[0])).save(str(a_top / "complex.pdb"), overwrite=True)
+    render.atomic_write_text(a_top / "prepare_summary.json", json.dumps(summary, indent=2) + "\n")
+    shutil.copy2(parm, a_top / "final.parm7")
+    os.replace(a_top / "final.parm7", a_top / "complex.parm7")   # parm7 last: its presence marks success
+    finish_recompute(a_top)
+    return {"parm": str(a_top / "complex.parm7"),
+            "rst": [str(a_top / name) for name in targets],
+            "a_top": str(a_top)}
 
 
 ResKey = Tuple[str, int, str]          # (auth chain, residue number, insertion code)

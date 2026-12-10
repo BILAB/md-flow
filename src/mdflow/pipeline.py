@@ -3,6 +3,8 @@
 Stages run in STAGES order, each from the previous stage's final restart. A stage
 keeps segments that finished from the same inputs and resumes at the first
 unfinished one; rest_pr and pre_pr are skipped when no restraints are configured.
+With input.parm7 the stages before input.start are skipped: the input coordinates
+(or, for start: mmpbsa, the input trajectory) feed that stage directly.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from typing import Dict, List
 
 from . import topology, minimize, equilibrate, restrained, production, mmpbsa, gate, runlog
 from . import restraints as rlib
+from .config import entry_stage
 from .mdstage import INCOMPLETE, check_dependencies, check_incomplete
 from .completion import (completed_prefix, eq_stems, pre_pr_stems, prod_stems,
                          redo_cmd, rest_pr_stems, stage_finished)
@@ -35,6 +38,10 @@ SKIPPED = "skipped"
 
 def skip_reason(cfg: Dict, stage: str) -> str | None:
     """Why `stage` does not run for this config, or None."""
+    entry = entry_stage(cfg)
+    if stage in STAGE_DIRS and stage not in ("prepare", "mmpbsa") \
+            and STAGES.index(stage) < STAGES.index(entry):
+        return f"input.start is {entry}"
     if stage not in ("rest_pr", "pre_pr"):
         return None
     if not rlib.has_restraints(cfg):
@@ -118,10 +125,22 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
 
     a_top = workdir / "a_top"
     parm = a_top / "complex.parm7"
-    rst = a_top / "complex.rst7"
-    cif_or_pdb = a_top / "complex.cif"
+    rep = int(rundir.name[3:]) if rundir.name.startswith("rep") and rundir.name[3:].isdigit() else 1
+    # input.parm7: a system built elsewhere. It has no input structure, so no chain
+    # IDs; its coordinates feed the stage input.start names (default: minimize).
+    imported = bool(cfg["input"].get("parm7"))
+    entry = entry_stage(cfg)
+    cif_or_pdb = None if imported else a_top / "complex.cif"
 
     results: Dict[str, str | Dict] = {}
+    if imported and end >= STAGES.index(entry):
+        reason = skip_reason(cfg, entry)
+        if reason:
+            raise ValueError(f"input.start is {entry}, but that stage does not run ({reason})")
+        if end == STAGES.index("mmpbsa") and not cfg["mmpbsa"].get("ligand_mask"):
+            raise ValueError("mmpbsa.ligand_mask is required to run mmpbsa with input.parm7 (the "
+                             "AMBER mask of the ligand residues, e.g. ':291'); or stop earlier "
+                             "with --to production")
 
     if not (start == 0 and force):
         check_incomplete(a_top, stage="prepare")
@@ -129,17 +148,21 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
     if start == 0:
         track.begin("prepare")
         if force or not parm.exists():
-            results["prepare"] = topology.prepare_topology(cfg, workdir)
+            build = topology.import_topology if imported else topology.prepare_topology
+            results["prepare"] = build(cfg, workdir)
         else:
             topology.check_prepare_reuse(cfg, a_top)
-            results["prepare"] = {"parm": str(parm), "rst": str(rst), "cif": str(cif_or_pdb)}
+            results["prepare"] = ({"parm": str(parm), "a_top": str(a_top)} if imported else
+                                  {"parm": str(parm), "rst": str(a_top / "complex.rst7"),
+                                   "cif": str(cif_or_pdb)})
         track.end("prepare", results["prepare"])
     if end == 0:
         return results
 
     # When prepare was skipped, downstream stages still need parm7/rst7;
     # surface a clear error instead of letting tleap-less pmemd vomit.
-    if not parm.exists() or not rst.exists():
+    rst = topology.input_coordinates(a_top, rep)
+    if not parm.exists() or not (rst.exists() or entry == "mmpbsa"):
         raise RuntimeError(
             f"prepare stage outputs missing in {a_top} ({parm.name}/{rst.name}); "
             f"run --from prepare first."
@@ -148,10 +171,9 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
     # Use the actual PDB supplied to LEaP: a CIF roundtrip can regroup repeated
     # chain IDs and move an interleaved cofactor ahead of the ligand.
     original_pdb = a_top / "complex_orig.pdb"
-    if original_pdb.is_file():
+    if original_pdb.is_file() and not imported:
         cif_or_pdb = original_pdb
 
-    rep = int(rundir.name[3:]) if rundir.name.startswith("rep") and rundir.name[3:].isdigit() else 1
     runners = {
         "minimize": lambda prev: minimize.run_minimize(cfg, rundir, parm, prev, force=force),
         "equilibrate": lambda prev: equilibrate.run_equilibrate(cfg, rundir, parm, prev, cif_or_pdb,
@@ -165,7 +187,14 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
         """Equilibration gate, checked once before the first post-eq stage runs."""
         if not cfg["md"]["gate"].get("enabled", True) or "gate" in results:
             return
-        report = gate.run_gate(cfg, rundir, a_top)
+        if STAGES.index(entry) > STAGES.index("equilibrate"):
+            # equilibrated elsewhere: there is no c_eq to measure
+            reason = f"input.start is {entry}"
+            results["gate"] = f"{SKIPPED}: {reason}"
+            track.skipped("gate", reason)
+            return
+        report = (gate.run_gate(cfg, rundir, a_top, rst) if entry == "equilibrate"
+                  else gate.run_gate(cfg, rundir, a_top))
         results["gate"] = "ACCEPT" if report["passed"] else "REJECT"
         track.gate(report)
         if not report["passed"]:
@@ -188,6 +217,8 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
         if idx >= start:
             if idx > STAGES.index("equilibrate"):
                 _gate_passed()
+            if imported and stage == entry:
+                topology.require_velocities(rst, stage)
             track.begin(stage)
             prev = runners[stage](prev)
             results[stage] = str(prev)
@@ -214,12 +245,14 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
 
     if end == STAGES.index("mmpbsa"):
         d_pr = rundir / STAGE_DIRS["production"]
-        traj = _prod_traj(d_pr, cfg)
+        traj = topology.input_trajectory(cfg, rep) if entry == "mmpbsa" else _prod_traj(d_pr, cfg)
         if traj is None:
             raise RuntimeError(
                 f"production in {d_pr} is not complete (every planned segment must "
                 f"finish and be joined into md.nc); can't run mmpbsa"
             )
+        if not traj.is_file():
+            raise FileNotFoundError(f"input.trajectory not found: {traj}")
         # idempotent check: every requested decomp must have its DECOMP_*.dat,
         # not just the canonical RESULTS_MMPBSA.dat (which a stale run from
         # the pre-split implementation could have left behind alone).
@@ -264,7 +297,9 @@ def status(workdir: Path, cfg: Dict | None = None, rundir: Path | None = None) -
         out[stage] = f"{SKIPPED}: {reason}" if reason else final_restart(cfg, rundir, stage) is not None
         if stage == "equilibrate":
             g = rundir / "c_eq" / "gate.json"
-            out["gate"] = json.loads(g.read_text())["passed"] if g.is_file() else None
+            # no equilibration by mdflow (input.start after it): no gate either
+            out["gate"] = out[stage] if reason else (
+                json.loads(g.read_text())["passed"] if g.is_file() else None)
     out["mmpbsa"] = (rundir / STAGE_DIRS["mmpbsa"] / "RESULTS_MMPBSA.dat").exists()
     return out
 
@@ -344,8 +379,16 @@ def gate_replicas(cfg: Dict, workdir: Path, replica: int | None = None) -> Dict[
     """Run the equilibration gate for each replica whose equilibration finished."""
     workdir = Path(workdir).resolve()
     out: Dict[str, bool] = {}
+    reason = skip_reason(cfg, "equilibrate")
+    if reason:
+        raise RuntimeError(f"the equilibration is not run by mdflow ({reason}), so there is "
+                           f"nothing for the gate to check")
     for rd in replica_dirs(cfg, workdir, replica):
         if final_restart(cfg, rd, "equilibrate") is None:
             raise RuntimeError(f"{rd / 'c_eq'}: the equilibration has not finished")
-        out[rd.name] = gate.run_gate(cfg, rd, workdir / "a_top")["passed"]
+        if entry_stage(cfg) == "equilibrate":
+            reference = topology.input_coordinates(workdir / "a_top", int(rd.name[3:]))
+            out[rd.name] = gate.run_gate(cfg, rd, workdir / "a_top", reference)["passed"]
+        else:
+            out[rd.name] = gate.run_gate(cfg, rd, workdir / "a_top")["passed"]
     return out
