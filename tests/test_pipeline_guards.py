@@ -109,7 +109,7 @@ def test_finished_stages_from_other_inputs_are_not_reused(tmp_path: Path, monkey
     equilibrate.run_equilibrate(cfg, *args)            # same inputs: nothing reruns
     assert ran == []
     cfg["md"]["equilibrate"]["temp_final"] = 333.0
-    with pytest.raises(RuntimeError, match="`mdflow run --from equilibrate --to equilibrate --force`"):
+    with pytest.raises(RuntimeError, match="`mdflow run -c system.yaml --from equilibrate --to equilibrate --force`"):
         equilibrate.run_equilibrate(cfg, *args)
     equilibrate.run_equilibrate(cfg, *args, force=True)
     assert len(ran) == 8
@@ -746,7 +746,7 @@ def test_mmpbsa_results_of_another_method_are_not_reused(tmp_path: Path, monkeyp
     monkeypatch.setattr(mmpbsa, "run_mmpbsa", lambda *a, **k: {"results": "rerun"})
     assert pipeline.run_pipeline(cfg, tmp_path, from_stage="mmpbsa")["mmpbsa"].endswith("RESULTS_MMPBSA.dat")
     cfg["mmpbsa"]["method"] = "pb"
-    with pytest.raises(RuntimeError, match="another method.*`mdflow run --from mmpbsa --to mmpbsa --force`"):
+    with pytest.raises(RuntimeError, match="another method.*`mdflow run -c system.yaml --from mmpbsa --to mmpbsa --force`"):
         pipeline.run_pipeline(cfg, tmp_path, from_stage="mmpbsa")
     assert pipeline.run_pipeline(cfg, tmp_path, from_stage="mmpbsa", force=True)["mmpbsa"] == {"results": "rerun"}
 

@@ -86,7 +86,7 @@ mmpbsa:
 The results file must contain the section for the requested `method`, or the
 stage fails. If you switch `method` over existing results, `mdflow` stops
 rather than returning the previous method's numbers; rerun with
-`mdflow run --from mmpbsa --to mmpbsa --force`.
+`mdflow run -c system.yaml --from mmpbsa --to mmpbsa --force`.
 
 `MMPBSA.py` runs decomposition on CPU via `sander`, making pairwise PB very
 expensive. On the trypsin–benzamidine benchmark (224 residues, Ryzen 9 7950X3D,

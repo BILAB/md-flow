@@ -183,7 +183,7 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   latest `run_record.jsonl` entry must also match the current topology and its predecessor
   restart hashes, including prerequisites before `--from`. Missing or changed proof
   stops with a stage-specific forced-rerun command;
-  `mdflow run --from STAGE --to STAGE --force` redoes that stage from its start (a bare `--force`
+  `mdflow run -c system.yaml --from STAGE --to STAGE --force` redoes that stage from its start (a bare `--force`
   redoes every stage from prepare, for every replica). Before changing outputs, forced
   stages and prepare archive old artifacts and logs under `.previous/run-*/` and write
   `.recompute_incomplete.json`. An interrupted recomputation requires that stage's

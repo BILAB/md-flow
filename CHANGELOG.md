@@ -124,7 +124,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **"Rerun with `--force`" redid everything.** `--force` applies to every stage from `--from`
   (default prepare) to `--to`, for every replica, and only `mdflow run` has it, so the advice
   in the refusals (changed inputs, another MM/PBSA method, another start) led to a rebuilt
-  topology and rerun MD. They now name `mdflow run --from STAGE --to STAGE --force`.
+  topology and rerun MD. They now name `mdflow run -c system.yaml --from STAGE --to STAGE --force`.
 - **The equilibration gate stopped runs whose box had settled.** It required every NPT
   stage's printed density to lie in 0.95–1.10 g/cm³ with a spread below 0.03, so the
   initial compression of the box (0.90–0.94 g/cm³ in the first NPT stages of three real

@@ -99,7 +99,7 @@ at the first unfinished segment. Reuse requires matching rendered inputs and
 restraints, plus recorded topology and predecessor-restart hashes that match
 the current files. Missing provenance or a mismatch stops with a stage-specific
 rerun instruction. This also applies to prerequisites before `--from`.
-Use `mdflow run --from STAGE --to STAGE --force` to redo one stage; a bare
+Use `mdflow run -c system.yaml --from STAGE --to STAGE --force` to redo one stage; a bare
 `--force` redoes every stage from prepare for every replica. Forced runs save
 old outputs separately and leave an incomplete marker until successful
 completion, so an interrupted run cannot silently reuse old later segments.

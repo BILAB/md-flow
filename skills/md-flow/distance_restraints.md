@@ -159,7 +159,7 @@ pair that starts far apart.
   match. Use the exact case from the parm7.
 - Removing the restraints from `system.yaml` changes the rendered `.in` files
   (`nmropt`) and `disang.rst`, so a stage that already finished refuses to be
-  reused; redo it with `mdflow run --from STAGE --to STAGE --force`. Stages that have not started simply follow
+  reused; redo it with `mdflow run -c system.yaml --from STAGE --to STAGE --force`. Stages that have not started simply follow
   the config.
 - A restraint being *applied* is not the same as the window being *held*. The
   restraint energy can sit at zero while the coordinate you care about is out of

@@ -153,7 +153,7 @@ def pre_pr_stems(cfg: Dict) -> List[str]:
 def redo_cmd(stage: str) -> str:
     """The command that redoes one stage. `--force` redoes every stage of the --from..--to
     range for every replica, and --from defaults to prepare, so a bare `--force` redoes it all."""
-    return (f"`mdflow run --from {stage} --to {stage} --force` (add `--replica N` for one replica; "
+    return (f"`mdflow run -c system.yaml --from {stage} --to {stage} --force` (add `--replica N` for one replica; "
             f"a bare `--force` redoes every stage from prepare, for every replica)")
 
 
