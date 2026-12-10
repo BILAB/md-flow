@@ -247,6 +247,7 @@ def submit(config_path: str, workdir: Optional[str], site_override: Optional[str
     cfg = _load(config_path)
     if site_override:
         cfg["hpc"]["site"] = site_override
+        cfg["hpc"]["site_file"] = None      # an explicit --site also wins over hpc.site_file
     cfg = merge_site_into_hpc(cfg)
     site = cfg["hpc_resolved"]
     wdir = _workdir(cfg, workdir)

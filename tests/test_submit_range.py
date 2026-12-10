@@ -54,6 +54,19 @@ def test_dry_run_endpoint_for_three_replicas(tmp_path: Path):
         assert "command -v MMPBSA.py" not in text
 
 
+def test_site_option_wins_over_site_file(tmp_path: Path):
+    (tmp_path / "ours.yaml").write_text("scheduler: pbs\nqueue: ours\n")
+    cfg = tmp_path / "system.yaml"
+    cfg.write_text("input:\n  pdb: complex.pdb\nhpc:\n  site_file: ours.yaml\n")
+    runner = CliRunner()
+    assert runner.invoke(cli, ["submit", "-c", str(cfg), "--dry-run"]).exit_code == 0
+    assert "#PBS -N mdflow_r01" in (tmp_path / "submit_mdflow_r01.sh").read_text()
+    result = runner.invoke(cli, ["submit", "-c", str(cfg), "--dry-run", "--site", "slurm"])
+    assert result.exit_code == 0, result.output
+    text = (tmp_path / "submit_mdflow_r01.sh").read_text()
+    assert "#SBATCH --job-name=mdflow_r01" in text and "#PBS" not in text
+
+
 def test_reversed_range_refused_before_writing_script(tmp_path):
     with pytest.raises(ValueError, match="follows end"):
         render_submit_script({}, tmp_path, tmp_path / "system.yaml",

@@ -143,6 +143,7 @@ def build_server() -> Server:
             if name == "render_submit_script":
                 if args.get("site"):
                     cfg["hpc"]["site"] = args["site"]
+                    cfg["hpc"]["site_file"] = None      # an explicit site also wins over hpc.site_file
                 cfg = merge_site_into_hpc(cfg)
                 replica = args.get("replica")
                 pipeline.replica_dirs(cfg, wdir, replica)      # rejects a replica outside 1..replicas
