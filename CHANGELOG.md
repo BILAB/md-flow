@@ -4,7 +4,7 @@ All notable changes to this project will be documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] — 2026-12-10
 
 ### Added
 
@@ -36,7 +36,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **More trajectory analysis** in `mdflow analyze`. `analysis.yaml` accepts
   the observables `dihedral` (circular statistics), `distance` between group
   centres (`center`) and `min_distance` over several atom pairs, and the
-  optional sections `hbonds` (occupancy, solute–water bonds and water bridges),
+  optional sections `hbonds` (occupancy and water bridges),
   `water_sites` (waters in two shells), `radius_of_gyration`, `sasa`,
   `contacts`, `secondary_structure` and `correlation`. `energy_outputs` adds the
   temperature, density and energy series of the MD outputs. MM/PBSA parsing
@@ -65,6 +65,71 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   differ at 2 fs. Single points on the same frames agree to 0.004 %, and runs at
   a 1 fs time step shrink both differences (to 0.18 K and 51 kcal/mol): they
   come from the two Langevin integrators.
+- **Two skill sections.** A check list for the protein before `prepare` (histidine, alternate
+  locations, chain breaks and caps, disulfides, waters, ions; `prepare_system.md`) and three
+  tested cpptraj checks (imaging, counting frames that meet a distance and angle criterion,
+  whether a restrained window was held; `pitfalls.md`). The README has a "known limits" section.
+- **Equilibration gate.** Before rest_pr, pre_pr and production the equilibration
+  is measured from its own files and the run stops if a criterion fails: the
+  positional-restraint mask actually used, the final temperature (within 15 K of
+  `temp_final`), solute CA
+  RMSD from the minimised structure (< 2 Å), net charge, that every configured
+  restraint was emitted and traced, and at least 50 trajectory frames. Bounds are
+  set under `md.gate`; results go to `c_eq/gate.json`; `mdflow gate` re-checks.
+- **`run.log` and `status.json`** in every run directory (`repNN/`, and the work directory
+  for `prepare`): one JSON event per line for the pipeline, each stage and each MD
+  segment, the gate verdict with the criteria that failed, and the failure with its stage,
+  segment and error; and the current state, rewritten at every change. A monitor can tell
+  which structure failed and where without reading pmemd output or waiting for the parent job.
+- **Poisson–Boltzmann.** `mmpbsa.method: pb` (default `gb`) with settings under
+  `mmpbsa.pb`; the output is checked for the section of the requested method.
+- **TORQUE and SLURM** site profiles (`scheduler: torque | slurm`). An unknown
+  scheduler is an error (it used to render a PBS script and run it with bash),
+  and the preflight checks only the programs the submitted run uses.
+- **`md.engine: sander`** runs AmberTools' `sander` on CPU. pmemd is distributed
+  separately from AmberTools, so a missing pmemd is now an error that says where
+  to get it rather than a fallback to a bare `pmemd`.
+- **AmberTools and GROMACS from conda-forge.** `conda-env.yml` installs both.
+  AmberTools on conda-forge is built without MPI, so MM/PBSA runs the serial
+  `MMPBSA.py` when `MMPBSA.py.MPI` or `mpirun` is missing.
+- **Seeds and run records.** `md.seed` gives every segment of every replica its
+  own fixed pmemd seed; each stage directory gets a `run_record.jsonl` with the
+  engine, the seed actually used and the sha256 of every input of each segment.
+- **`prepare` is not reused after its inputs change**: forcefield and solvent
+  settings and input/custom file hashes are stored in `prepare_summary.json`.
+- **Three-atom angle restraints.** `restraints.emit_disang` accepts 2 atoms
+  (distance, Angstrom) or 3 atoms (angle about the middle atom, degrees), both
+  through AMBER's `iat`. `minimize` / `equilibrate` / `production` share the
+  emitter, so no further plumbing is needed, and a release ladder that rescales
+  `rk2`/`rk3` textually keeps working.
+
+  This exists because encoding an angle as a 1-3 distance is not equivalent when
+  the 1-3 leg is itself being sampled: the conversion must fix that length, so the
+  effective angle window drifts with it, and the cheapest way to satisfy a 1-3
+  floor is to lengthen the distance rather than open the angle. See the README.
+- **`md.equilibrate.keep_trajectories`** (default `true`). `false` deletes
+  `c_eq/md*.nc` after the stage, since only the final restart feeds the pipeline.
+- **`loadOff` support in the tleap templates.** A `custom_prep` entry ending in
+  `.lib` or `.off` is now loaded with `loadOff` rather than `loadAmberPrep`, which
+  is what a modified *residue* (head/tail connect records, e.g. an acyl-cysteine)
+  needs; a `.mol2` still goes through `loadmol2`.
+- Minimisation report: whether each stage converged or stopped at `maxcyc`, with
+  final RMS/GMAX (`b_min/min_summary.json`).
+- **`skills/mdflow-parameters/`**, a second skill bundle for a ligand, cofactor or
+  modified residue that tleap does not know: check GAFF2 coverage first, derive
+  geometry, RESP charges and bonded terms from one conformer ensemble only when
+  GAFF2 is measurably wrong, validate the deployed file, record the choices. Install
+  both bundles with `cp -r skills/* ~/.claude/skills/`.
+- `skills/mdflow/pitfalls.md` and additions to `prepare_system.md` (input
+  requirements), `distance_restraints.md` (proton transfers restrained by
+  distances only, restraining a specific water) and `run_md.md` (GPU preflight,
+  verification).
+- `skills/mdflow/restraint_recipes.md`: which coordinates to restrain for each
+  reaction type (carbonyl addition, SN2-like and in-line phosphoryl transfer,
+  proton and hydride transfer, concerted Claisen, aromatic attack, decarboxylation),
+  why published NAC criteria are classification thresholds and not restraint
+  targets, element and species differences, and AMBER notes for ring-centre and
+  torsion restraints.
 
 ### Agent workflow
 
@@ -108,13 +173,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A chain break next to a disulfide Cys lost its `TER`.** `prepare` renames the Cys of
+  a disulfide to `CYX` before it places the `TER` records, and the sequence positions
+  were looked up by the new name. A break beside such a residue was then not found when
+  the author numbering continued across it, and tleap bonded the two ends. The lookup
+  now also tries `CYS`.
+- **`--site` did not override `hpc.site_file`.** `mdflow submit --site NAME`, and the
+  MCP tool `render_submit_script` with `site`, rendered the script of the profile file
+  named in `system.yaml`. An explicit site now wins.
+- **An MM/PBSA rerun kept the files of a decomposition it no longer ran.** After
+  `decomp: [2, 4]`, a forced rerun with `decomp: [2]` left the old
+  `RESULTS_MMPBSA_PAIRWISE.dat` and `DECOMP_MMPBSA_PAIRWISE.dat` next to the new results.
+  The files of every decomposition are now removed before the passes start.
+- **A production whose join was interrupted reused the old `md.nc`.** When segments
+  were run again without `--force` (a restart or trajectory was lost) and the run stopped
+  before the new join finished, the next run found the old `f_pr/md.nc`, whose frame
+  times still matched, and took the production as finished. `md.nc` is now removed
+  before a segment is run again.
 - **`forcefield.water` alone built a mixed model.** The box, the water frcmod and the ion
   frcmod stayed OPC's, so `water: tip3p` solvated in an OPC box with TIP3P templates and no
   error. A water model other than `opc` now needs `water_box`, `water_frcmod` and
   `ions_frcmod` set too; the configuration does not load otherwise.
 - **Packaging.** `license = "MIT"` with `license-files` (the table form and the licence
-  classifier are deprecated in setuptools, `setuptools>=77`); `authors` has the name only;
-  `__version__` is `0.2.0.dev0` until the release, so run records no longer say 0.1.0.
+  classifier are deprecated in setuptools, `setuptools>=77`); `authors` has the name only.
 - **Restrained stages no longer wrap what they save (`iwrap=0`).** sander computes an NMR
   restraint distance from the raw coordinates, so restrained molecules saved in different
   periodic images pulled each other across the box (seen once, in a restrained equilibration
@@ -235,74 +316,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `production` imported its own duplicate copy of the engine logic; it now shares
   `equilibrate._engine()` so the two cannot drift.
 
-### Added
-
-- **Two skill sections.** A check list for the protein before `prepare` (histidine, alternate
-  locations, chain breaks and caps, disulfides, waters, ions; `prepare_system.md`) and three
-  tested cpptraj checks (imaging, counting frames that meet a distance and angle criterion,
-  whether a restrained window was held; `pitfalls.md`). The README has a "known limits" section.
-- **Equilibration gate.** Before rest_pr, pre_pr and production the equilibration
-  is measured from its own files and the run stops if a criterion fails: the
-  positional-restraint mask actually used, the final temperature (within 15 K of
-  `temp_final`), solute CA
-  RMSD from the minimised structure (< 2 Å), net charge, that every configured
-  restraint was emitted and traced, and at least 50 trajectory frames. Bounds are
-  set under `md.gate`; results go to `c_eq/gate.json`; `mdflow gate` re-checks.
-- **`run.log` and `status.json`** in every run directory (`repNN/`, and the work directory
-  for `prepare`): one JSON event per line for the pipeline, each stage and each MD
-  segment, the gate verdict with the criteria that failed, and the failure with its stage,
-  segment and error; and the current state, rewritten at every change. A monitor can tell
-  which structure failed and where without reading pmemd output or waiting for the parent job.
-- **Poisson–Boltzmann.** `mmpbsa.method: pb` (default `gb`) with settings under
-  `mmpbsa.pb`; the output is checked for the section of the requested method.
-- **TORQUE and SLURM** site profiles (`scheduler: torque | slurm`). An unknown
-  scheduler is an error (it used to render a PBS script and run it with bash),
-  and the preflight checks only the programs the submitted run uses.
-- **`md.engine: sander`** runs AmberTools' `sander` on CPU. pmemd is distributed
-  separately from AmberTools, so a missing pmemd is now an error that says where
-  to get it rather than a fallback to a bare `pmemd`.
-- **AmberTools and GROMACS from conda-forge.** `conda-env.yml` installs both.
-  AmberTools on conda-forge is built without MPI, so MM/PBSA runs the serial
-  `MMPBSA.py` when `MMPBSA.py.MPI` or `mpirun` is missing.
-- **Seeds and run records.** `md.seed` gives every segment of every replica its
-  own fixed pmemd seed; each stage directory gets a `run_record.jsonl` with the
-  engine, the seed actually used and the sha256 of every input of each segment.
-- **`prepare` is not reused after its inputs change**: forcefield and solvent
-  settings and input/custom file hashes are stored in `prepare_summary.json`.
-- **Three-atom angle restraints.** `restraints.emit_disang` accepts 2 atoms
-  (distance, Angstrom) or 3 atoms (angle about the middle atom, degrees), both
-  through AMBER's `iat`. `minimize` / `equilibrate` / `production` share the
-  emitter, so no further plumbing is needed, and a release ladder that rescales
-  `rk2`/`rk3` textually keeps working.
-
-  This exists because encoding an angle as a 1-3 distance is not equivalent when
-  the 1-3 leg is itself being sampled: the conversion must fix that length, so the
-  effective angle window drifts with it, and the cheapest way to satisfy a 1-3
-  floor is to lengthen the distance rather than open the angle. See the README.
-- **`md.equilibrate.keep_trajectories`** (default `true`). `false` deletes
-  `c_eq/md*.nc` after the stage, since only the final restart feeds the pipeline.
-- **`loadOff` support in the tleap templates.** A `custom_prep` entry ending in
-  `.lib` or `.off` is now loaded with `loadOff` rather than `loadAmberPrep`, which
-  is what a modified *residue* (head/tail connect records, e.g. an acyl-cysteine)
-  needs; a `.mol2` still goes through `loadmol2`.
-- Minimisation report: whether each stage converged or stopped at `maxcyc`, with
-  final RMS/GMAX (`b_min/min_summary.json`).
-- **`skills/mdflow-parameters/`**, a second skill bundle for a ligand, cofactor or
-  modified residue that tleap does not know: check GAFF2 coverage first, derive
-  geometry, RESP charges and bonded terms from one conformer ensemble only when
-  GAFF2 is measurably wrong, validate the deployed file, record the choices. Install
-  both bundles with `cp -r skills/* ~/.claude/skills/`.
-- `skills/mdflow/pitfalls.md` and additions to `prepare_system.md` (input
-  requirements), `distance_restraints.md` (proton transfers restrained by
-  distances only, restraining a specific water) and `run_md.md` (GPU preflight,
-  verification).
-- `skills/mdflow/restraint_recipes.md`: which coordinates to restrain for each
-  reaction type (carbonyl addition, SN2-like and in-line phosphoryl transfer,
-  proton and hydride transfer, concerted Claisen, aromatic attack, decarboxylation),
-  why published NAC criteria are classification thresholds and not restraint
-  targets, element and species differences, and AMBER notes for ring-centre and
-  torsion restraints.
-
 ## [0.1.0] — 2026-05-12 (initial)
 
 First public-ready release.
@@ -355,4 +368,4 @@ no-op when `$AMBERHOME` unset, CLI `init` + `--with-cofactor` integration.
   MD are explicitly out of scope (use OpenMM via the `molecular-dynamics`
   skill or `gmx_MMPBSA` instead — see README).
 
-[0.1.0]: https://github.com/t-0hmura/mdflow/releases/tag/v0.1.0
+[0.2.0]: https://github.com/BILAB/md-flow/releases/tag/v0.2.0

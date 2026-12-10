@@ -1,6 +1,6 @@
 {
   "name": "md-flow",
-  "version": "0.2.0-dev.0",
+  "version": "0.2.0",
   "description": "AMBER enzyme–substrate MD, trajectory analysis, snapshot sampling and reproducible reports.",
   "author": {"name": "mdflow contributors"},
   "license": "MIT",
