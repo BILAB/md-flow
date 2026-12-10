@@ -121,8 +121,9 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
     for name in ("complex.parm7", "receptor.parm7", "ligand.parm7"):
         (e_mm / name).unlink(missing_ok=True)
     # RESULTS_MMPBSA.dat marks a finished run; an interrupted rerun must not leave it
-    # next to a mix of old and new per-pass files.
-    for suffix in [_DECOMP_SUFFIX.get(d, f"DECOMP{d}") for d in mb["decomp"]]:
+    # next to a mix of old and new per-pass files. The files of a decomposition that
+    # is no longer requested go too, so that only this run's passes remain.
+    for suffix in {*_DECOMP_SUFFIX.values(), *(_DECOMP_SUFFIX.get(d, f"DECOMP{d}") for d in mb["decomp"])}:
         (e_mm / f"RESULTS_MMPBSA_{suffix}.dat").unlink(missing_ok=True)
         (e_mm / f"DECOMP_MMPBSA_{suffix}.dat").unlink(missing_ok=True)
     (e_mm / "RESULTS_MMPBSA.dat").unlink(missing_ok=True)

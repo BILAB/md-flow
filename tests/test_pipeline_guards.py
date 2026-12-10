@@ -1125,6 +1125,37 @@ def test_interrupted_mmpbsa_rerun_is_not_taken_as_finished(tmp_path: Path, monke
     assert passes == ["RESULTS_MMPBSA_PER_RESIDUE.dat", "RESULTS_MMPBSA_PAIRWISE.dat"]
 
 
+def test_mmpbsa_rerun_removes_a_decomposition_that_is_no_longer_requested(tmp_path: Path, monkeypatch) -> None:
+    """GB with decomp [2, 4], then PB --force with decomp [2], left GB's pairwise
+    files next to the PB results."""
+    from mdflow import mmpbsa, pipeline
+    cfg, ran = _fake_md_env(tmp_path, monkeypatch, restraints=False)
+    pipeline.run_pipeline(cfg, tmp_path, from_stage="minimize", to_stage="production")
+    monkeypatch.setattr(mmpbsa.pdblib, "derive_mmpbsa_masks",
+                        lambda *a, **k: {"receptor_mask": ":1", "ligand_mask": ":2"})
+    monkeypatch.setattr(mmpbsa, "load_topology", lambda path: None)
+    monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py"])
+    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+
+    def fake_run(cmd, cwd):
+        if cmd[0] == "ante-MMPBSA.py":
+            return
+        header = "POISSON BOLTZMANN" if cfg["mmpbsa"]["method"] == "pb" else "GENERALIZED BORN"
+        (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text(f"{header}:\n")
+        (Path(cwd) / cmd[cmd.index("-do") + 1]).write_text(header)
+    monkeypatch.setattr(mmpbsa, "_run", fake_run)
+    cfg["mmpbsa"]["decomp"] = [2, 4]
+    pipeline.run_pipeline(cfg, tmp_path, from_stage="mmpbsa")              # GB, both passes
+    e_mm = tmp_path / "g_mmpbsa"
+    assert (e_mm / "DECOMP_MMPBSA_PAIRWISE.dat").read_text() == "GENERALIZED BORN"
+    cfg["mmpbsa"]["method"] = "pb"
+    cfg["mmpbsa"]["decomp"] = [2]
+    pipeline.run_pipeline(cfg, tmp_path, from_stage="mmpbsa", force=True)
+    assert (e_mm / "DECOMP_MMPBSA_PER_RESIDUE.dat").read_text() == "POISSON BOLTZMANN"
+    assert not (e_mm / "RESULTS_MMPBSA_PAIRWISE.dat").exists()
+    assert not (e_mm / "DECOMP_MMPBSA_PAIRWISE.dat").exists()
+
+
 def test_mmpbsa_uses_prepared_pdb_layout_not_a_regrouped_cif(tmp_path: Path, monkeypatch) -> None:
     from mdflow import pipeline, mmpbsa
     cfg, _ = _fake_md_env(tmp_path, monkeypatch, restraints=False)
