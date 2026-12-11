@@ -119,7 +119,7 @@ mmpbsa:
   ligand_mask: ":311"         # AMBER mask of the ligand residues; the rest of the solute is the receptor
 ```
 
-AMBER 力場を使用し、溶媒和と中和が済んでいる系が必要です。たとえば、自作の tleap スクリプトで構築した系や、`prepare` では構築できない、ジスルフィド結合以外の残基間結合を含む系です（[既知の制限](#既知の制限)）。`prepare` はファイルを検査し、内容を変更せずに `a_top/complex.parm7` と `a_top/complex.rst7` へコピーします。以降のステージは、mdflow が構築した系の場合と同じように実行されます。検査では、CHARMM 形式（chamber）または AMOEBA 形式のトポロジー、原子数がトポロジーの原子数と異なる座標、周期境界のボックスの情報を含まない座標、絶対値が 0.001 e 以上の正味電荷のいずれかがあると停止します。`forcefield` と `solvent` は完成済みのトポロジーには作用しないため、どちらか一方でも `input.parm7` と併せて設定するとエラーになります。
+AMBER 力場を使用し、溶媒和と中和が済んでいる系が必要です。たとえば、自作の tleap スクリプトで構築した系や、`prepare` では構築できない、ジスルフィド結合以外の残基間結合を含む系です（[既知の制限](#既知の制限)）。`prepare` はファイルを検査し、内容を変更せずに `a_top/complex.parm7` と `a_top/complex.rst7`（レプリカごとのファイルをリストで指定した場合は `a_top/complex.repNN.rst7`）へコピーします。以降のステージは、mdflow が構築した系の場合と同じように実行されます。検査では、CHARMM 形式（chamber）または AMOEBA 形式のトポロジー、原子数がトポロジーの原子数と異なる座標、周期境界のボックスの情報を含まない座標、絶対値が 0.001 e 以上の正味電荷のいずれかがあると停止します。`forcefield` と `solvent` は完成済みのトポロジーには作用しないため、どちらか一方でも `input.parm7` と併せて設定するとエラーになります。
 
 `input.start` には渡した座標から開始するステージを指定します。mdflow は `prepare` の次にそのステージを実行します。その間のステージは実行されず、`mdflow status` には skipped と表示されます。
 

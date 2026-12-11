@@ -336,6 +336,12 @@ def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) 
                              f"system and save the coordinates with the box")
         if start in VELOCITY_STAGES:
             info["new_velocities"] = draws_velocities(cfg, src, start)
+            if rsts.count(src) > 1 and not info["new_velocities"]:
+                raise ValueError(
+                    f"{src} holds velocities and is listed {rsts.count(src)} times in input.rst7, so "
+                    f"those replicas would start from the same coordinates and velocities. Give each "
+                    f"replica its own restart, or set input.coordinates_only: true to draw new "
+                    f"velocities for each replica")
         summary["coordinates"][str(src)] = info      # by path: replicas may share a file name
     for src in trajs:
         if not src.is_file():
@@ -362,7 +368,7 @@ def import_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     parm = input_files(cfg, "parm7")[0]
     rsts = input_files(cfg, "rst7")
     trajs = input_files(cfg, "trajectory")
-    for src in [parm, *rsts]:
+    for src in [parm, *rsts, *trajs]:
         if a_top in src.parents:
             raise ValueError(f"{src} lies in {a_top}, which prepare rewrites; keep the input files "
                              f"outside a_top")

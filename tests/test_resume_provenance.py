@@ -52,6 +52,11 @@ def test_finished_chain_does_not_look_up_the_engine(tmp_path):
     (args[0] / "md3.out").unlink()          # an unfinished segment needs the engine
     with pytest.raises(RuntimeError, match="no pmemd on PATH"):
         mdstage.run_segments(*lazy, label="equilibrate")
+    # a forced rerun stops on the missing engine before the old outputs are moved away
+    kept = sorted(p.name for p in args[0].iterdir())
+    with pytest.raises(RuntimeError, match="no pmemd on PATH"):
+        mdstage.run_segments(*lazy, label="equilibrate", force=True)
+    assert sorted(p.name for p in args[0].iterdir()) == kept
 
 
 def test_only_latest_segment_record_is_used(tmp_path):

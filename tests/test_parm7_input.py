@@ -275,6 +275,13 @@ def test_velocities_are_read_or_drawn_at_the_start_stage(tmp_path: Path, monkeyp
         run(text % ("moving.rst7", "production", "") + md, tmp_path / "refused")
     assert not ran and not (tmp_path / "refused" / "a_top" / "complex.parm7").exists()
 
+    # the same restart listed for each replica is still one restart; without velocities it is fine
+    with pytest.raises(ValueError, match="holds velocities and is listed 3 times in input.rst7"):
+        run(text % ("[moving.rst7, moving.rst7, moving.rst7]", "production", "") + md, tmp_path / "listed")
+    assert not (tmp_path / "listed" / "a_top" / "complex.parm7").exists()
+    info = run(text % ("[still.rst7, still.rst7, still.rst7]", "production", "") + md, tmp_path / "listed_still")
+    assert [v["new_velocities"] for v in info.values()] == [True]
+
     # replicas: 1 continues the run
     info = run("replicas: 1\n" + text % ("moving.rst7", "production", "") + md, tmp_path / "one")
     assert [v["new_velocities"] for v in info.values()] == [False]
@@ -350,6 +357,14 @@ def test_start_mmpbsa_reads_the_given_trajectory(tmp_path: Path, monkeypatch) ->
     assert summary["coordinates"][str(tmp_path / "md.nc")] == {"atoms": 6, "frames": 3}
     assert not (tmp_path / "a_top" / "complex.rst7").exists()
 
+    # a trajectory kept in a_top would be moved away when prepare rewrites the directory
+    inside = tmp_path / "a_top" / "md.nc"
+    inside.write_bytes((tmp_path / "md.nc").read_bytes())
+    cfg = _config(tmp_path, text.replace("md.nc", "a_top/md.nc") + "mmpbsa: {ligand_mask: ':LIG'}\n")
+    with pytest.raises(ValueError, match="keep the input files outside a_top"):
+        pipeline.run_replicas(cfg, tmp_path, force=True)
+    assert inside.is_file()
+
 
 def ran_stages(workdir: Path) -> set:
     return {p.name for p in (workdir / "rep01").iterdir() if p.is_dir()}
@@ -396,3 +411,22 @@ def test_submit_script_asks_only_for_the_tools_of_the_stages_that_run(tmp_path: 
         "minimize", "equilibrate", "rest_pr", "pre_pr", "production"))
     assert "pmemd.cuda" not in analysis_only and "cpptraj not on PATH" not in analysis_only
     assert "ante-MMPBSA.py not on PATH" in analysis_only
+
+
+def test_mcp_submit_script_matches_the_stages_that_run(tmp_path: Path) -> None:
+    pytest.importorskip("mcp")
+    import asyncio
+
+    from mcp import types
+
+    from mdflow.mcp.server import build_server
+    _system(tmp_path)
+    (tmp_path / "md.nc").write_bytes(b"")
+    _config(tmp_path, "replicas: 1\ninput: {parm7: system.parm7, trajectory: md.nc, start: mmpbsa}\n"
+                      "mmpbsa: {ligand_mask: ':LIG'}\nhpc: {site: local}\n")
+    request = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(
+        name="render_submit_script", arguments={"config_path": str(tmp_path / "system.yaml")}))
+    reply = asyncio.run(build_server().request_handlers[types.CallToolRequest](request))
+    script = reply.root.content[0].text
+    assert "ante-MMPBSA.py not on PATH" in script
+    assert "tleap not on PATH" not in script and "cpptraj not on PATH" not in script

@@ -171,7 +171,7 @@ temperature of the stage. `a_top/prepare_summary.json` records this as
 `new_velocities`. A single restart that holds velocities would start every
 replica from the same coordinates and velocities, so with two or more replicas
 give a list, set `input.coordinates_only: true` or set `replicas: 1`.
-`input.coordinates_only` with any other `start` is an error.
+`input.coordinates_only: true` with any other `start` is an error.
 
 ## known footguns
 

@@ -202,8 +202,8 @@ The system must be solvated and neutral and use an AMBER force field. Examples
 are a system from your own tleap script and one with inter-residue bonds other
 than disulfides, which `prepare` does not build ([known limits](#known-limits)).
 `prepare` checks the files and copies them unchanged to `a_top/complex.parm7`
-and `a_top/complex.rst7`, and the later stages run as they do on a system that
-mdflow built. The check stops on a topology in CHARMM (chamber) or AMOEBA
+and `a_top/complex.rst7` (`a_top/complex.repNN.rst7` for a list with one file
+per replica), and the later stages run as they do on a system that mdflow built. The check stops on a topology in CHARMM (chamber) or AMOEBA
 format, on coordinates whose atom count differs from the topology's, on
 coordinates without a periodic box, and on a net charge whose absolute value is
 0.001 e or more. `forcefield` and `solvent` have no effect on a finished

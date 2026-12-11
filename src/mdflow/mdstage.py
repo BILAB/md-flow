@@ -143,6 +143,8 @@ def run_segments(d: Path, stems: List[str], inputs: Dict[str, str], parm: Path,
     """
     aux = aux or {}
     if force:
+        if callable(engine) and stems:
+            engine = engine()       # a missing engine stops the rerun before the old outputs move
         begin_recompute(d, stage=label)
     else:
         check_incomplete(d, stage=label)
