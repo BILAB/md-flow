@@ -4,14 +4,14 @@ All notable changes to this project will be documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] — 2026-12-11
 
 ### Added
 
 - **Systems built elsewhere** (`input.parm7` with `input.rst7`, in place of
   `input.pdb`). `prepare` checks the topology and coordinates (AMBER format, atom
-  counts, periodic box, neutrality, solute residues first) and copies them to
-  `a_top/` unchanged. A topology in CHARMM (chamber) or AMOEBA format is an
+  counts, periodic box, neutrality and, for a run that starts at `minimize` or
+  `equilibrate`, solute residues first) and copies them to `a_top/` unchanged. A topology in CHARMM (chamber) or AMOEBA format is an
   error. `input.rst7` takes one file, or one per replica.
 - **`input.start`**: the stage that starts from the given coordinates
   (`minimize`, `equilibrate`, `rest_pr`, `pre_pr`, `production` or `mmpbsa`).
@@ -403,4 +403,5 @@ no-op when `$AMBERHOME` unset, CLI `init` + `--with-cofactor` integration.
   MD are explicitly out of scope (use OpenMM via the `molecular-dynamics`
   skill or `gmx_MMPBSA` instead — see README).
 
+[0.3.0]: https://github.com/BILAB/md-flow/releases/tag/v0.3.0
 [0.2.0]: https://github.com/BILAB/md-flow/releases/tag/v0.2.0
