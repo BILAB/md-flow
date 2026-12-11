@@ -146,23 +146,32 @@ The checks stop on:
 - a net charge whose absolute value is 0.001 e or more;
 - with `start: minimize` or `equilibrate`, water or a salt ion before a solute
   residue, because the positional-restraint mask is `:1-N`;
-- with `start: rest_pr`, `pre_pr` or `production`, a restart without velocities.
+- with `start: rest_pr`, `pre_pr` or `production` and `replicas` of 2 or more, a
+  single restart that holds velocities, unless `input.coordinates_only` is true.
 
 | `input.start` | coordinates | stages that run after `prepare` |
 |---|---|---|
 | `minimize` (default) | the system as built | all |
 | `equilibrate` | a minimized structure | equilibration onward. The gate measures the solute CA RMSD from these coordinates instead of `b_min/min2.rst7` |
-| `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with velocities | that stage onward. The gate is skipped, and `mdflow gate` stops because there is no equilibration to check |
+| `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with or without velocities | that stage onward. The gate is skipped, and `mdflow gate` stops because there is no equilibration to check |
 | `mmpbsa` | `input.trajectory` (NetCDF; one file, or one per replica) in place of `input.rst7` | MM/PBSA on that trajectory |
 
 `rest_pr` and `pre_pr` run only with restraints, so `start: rest_pr` or
 `pre_pr` without `restraints.distance` is an error. A list in `input.rst7` or
 `input.trajectory` has one file per replica, in the order of the replicas, and
-loading the config stops unless its length equals `replicas`. With
-`start: rest_pr`, `pre_pr` or `production`, give such a list: a single file
-starts every replica from the same coordinates and velocities. A parm7 carries
+loading the config stops unless its length equals `replicas`. A parm7 carries
 no chain IDs, so write restraint atoms without a chain prefix (`":311@C1"`) and
 choose the MM/PBSA ligand with `mmpbsa.ligand_mask` (`run_mmpbsa.md`).
+
+With `start: rest_pr`, `pre_pr` or `production`, a restart that holds
+velocities is continued from them (`irest=1, ntx=5`). A file without
+velocities, and any file under `input.coordinates_only: true`, starts the first
+segment with `irest=0, ntx=1` and velocities drawn for each replica at the
+temperature of the stage. `a_top/prepare_summary.json` records this as
+`new_velocities`. A single restart that holds velocities would start every
+replica from the same coordinates and velocities, so with two or more replicas
+give a list, set `input.coordinates_only: true` or set `replicas: 1`.
+`input.coordinates_only` with any other `start` is an error.
 
 ## known footguns
 

@@ -18,7 +18,7 @@ from . import render, restraints as rlib
 from .completion import (prod_stems, check_production_segment,
                          production_segment_finished, trajectory_summary)
 from .mdstage import run_segments, segment_seed
-from .restrained import stage_temp
+from .restrained import restart_flags, stage_temp
 
 
 def _run(cmd: List[str], cwd: Path) -> None:
@@ -42,9 +42,11 @@ def _segment_steps(total: int, n_seg: int) -> List[int]:
 
 
 def run_production(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
-                   force: bool = False, replica: int = 1) -> Path:
+                   force: bool = False, replica: int = 1, new_velocities: bool = False) -> Path:
     """Run the production segments in order. Unless `force`, segments whose pmemd
-    run already finished are kept and the run resumes at the first unfinished one."""
+    run already finished are kept and the run resumes at the first unfinished one.
+    `new_velocities`: the first segment draws velocities instead of reading them
+    from `prev_rst` (a stage entered from input.rst7)."""
     workdir = Path(workdir).resolve()
     d_pr = workdir / "f_pr"
     d_pr.mkdir(parents=True, exist_ok=True)
@@ -67,7 +69,8 @@ def run_production(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
         dumpfreq=pr.get("dumpfreq", pr["ntwx"]),
     )
 
-    inputs = {stem: render.render("pr.in.j2", {**common, "nstlim": n, "irest": 1, "ntx": 5,
+    inputs = {stem: render.render("pr.in.j2", {**common, "nstlim": n,
+                                               **restart_flags(new_velocities and k == 1),
                                                "dumpave": f"{stem}_dist.dat",
                                                "ig": segment_seed(cfg, replica, "production", k)})
               for k, (stem, n) in enumerate(zip(stems, steps), start=1)}
@@ -84,7 +87,7 @@ def run_production(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
             (d_pr / "md.nc").unlink(missing_ok=True)
         _run(cmd, cwd)
 
-    run_segments(d_pr, stems, inputs, parm, prev_rst, _engine(cfg), run_segment,
+    run_segments(d_pr, stems, inputs, parm, prev_rst, lambda: _engine(cfg), run_segment,
                           force=force, aux=aux, label="production",
                           validate=lambda d, s: _validate_segment(d, s, parm), finalize=finalize)
     return d_pr / f"{stems[-1]}.rst7"

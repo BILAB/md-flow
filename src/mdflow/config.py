@@ -11,6 +11,8 @@ system.yaml schema (every field optional except the input: `input.pdb`, or
       # start: minimize                      # the stage rst7 feeds: minimize | equilibrate |
       #                                      # rest_pr | pre_pr | production | mmpbsa
       # trajectory: md.nc                    # with start: mmpbsa, instead of rst7
+      # coordinates_only: false              # with start: rest_pr | pre_pr | production: true ignores
+      #                                      # the velocities in rst7 and draws new ones
     forcefield:
       protein: ff19SB
       water: opc
@@ -85,7 +87,8 @@ def _default_config() -> Dict[str, Any]:
         # ligand_resnames is read nowhere; it stays so that system.yaml files written
         # by earlier versions of `mdflow init` still load
         "input": {"pdb": None, "ligand_resnames": None,
-                  "parm7": None, "rst7": None, "start": None, "trajectory": None},
+                  "parm7": None, "rst7": None, "start": None, "trajectory": None,
+                  "coordinates_only": None},
         "replicas": defaults.DEFAULT_REPLICAS,
         "forcefield": copy.deepcopy(defaults.DEFAULT_FORCEFIELD),
         "solvent": copy.deepcopy(defaults.DEFAULT_SOLVENT),
@@ -157,6 +160,8 @@ def validate_user_config(user_cfg: Dict[str, Any], where: str = "system.yaml") -
 
 
 ENTRY_STAGES = ("minimize", "equilibrate", "rest_pr", "pre_pr", "production", "mmpbsa")
+# the stages that continue a run: entered from input.rst7 they read its velocities
+VELOCITY_STAGES = ("rest_pr", "pre_pr", "production")
 
 
 def entry_stage(cfg: Dict[str, Any]) -> str:
@@ -175,7 +180,7 @@ def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> N
     if not inp["parm7"]:
         if not inp["pdb"]:
             raise ValueError(f"{path}: input.pdb, or input.parm7 with input.rst7, is required")
-        given = [k for k in ("rst7", "start", "trajectory") if inp[k]]
+        given = [k for k in ("rst7", "start", "trajectory", "coordinates_only") if inp[k]]
         if given:
             raise ValueError(f"{path}: input.{given[0]} is read only with input.parm7")
         if cfg["mmpbsa"]["ligand_mask"]:
@@ -191,6 +196,13 @@ def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> N
     start = entry_stage(cfg)
     if start not in ENTRY_STAGES:
         raise ValueError(f"{path}: input.start must be one of {', '.join(ENTRY_STAGES)}, got {start!r}")
+    only = inp["coordinates_only"]
+    if only is not None and not isinstance(only, bool):
+        raise ValueError(f"{path}: input.coordinates_only must be true or false, got {only!r}")
+    if only and start not in VELOCITY_STAGES:
+        raise ValueError(f"{path}: input.coordinates_only would have no effect with start: {start}, "
+                         f"which never reads velocities. It applies to start: "
+                         f"{', '.join(VELOCITY_STAGES[:-1])} or {VELOCITY_STAGES[-1]}")
     wanted, other = ("trajectory", "rst7") if start == "mmpbsa" else ("rst7", "trajectory")
     if not inp[wanted]:
         raise ValueError(f"{path}: input.{wanted} is required with input.parm7"

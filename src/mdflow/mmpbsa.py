@@ -86,14 +86,18 @@ def trajectory_frames(traj: Path) -> int:
 
 def frame_range(mb: Dict, n_traj: int) -> tuple[int, int, int]:
     """(startframe, endframe, interval) checked against the trajectory; an
-    endframe of None means its last frame."""
+    endframe of None means its last frame. The endframe returned is the last
+    frame that is read (startframe + a multiple of interval): MMPBSA.py of
+    AmberTools 25 counts (endframe - startframe) / interval + 1 frames without
+    rounding, deals one frame too many to the MPI ranks when that is not a whole
+    number, and the GB pass stops on the rank left with none."""
     start = int(mb.get("startframe") or 1)
     end = n_traj if mb.get("endframe") is None else int(mb["endframe"])
     interval = int(mb.get("interval", 1))
     if interval < 1 or start < 1 or start > end or end > n_traj:
         raise ValueError(f"mmpbsa frames {start}..{end} (interval {interval}) do not fit a "
                          f"trajectory of {n_traj} frames")
-    return start, end, interval
+    return start, start + (end - start) // interval * interval, interval
 
 
 def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,

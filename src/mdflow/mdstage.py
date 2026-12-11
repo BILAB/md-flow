@@ -127,7 +127,8 @@ def check_dependencies(d: Path, stems: List[str], parm: Path, start: Path, *, st
 
 
 def run_segments(d: Path, stems: List[str], inputs: Dict[str, str], parm: Path,
-                 start_rst: Path, engine: List[str], run: Callable[[List[str], Path], None],
+                 start_rst: Path, engine: List[str] | Callable[[], List[str]],
+                 run: Callable[[List[str], Path], None],
                  *, force: bool = False, aux: Dict[str, str] | None = None,
                  ref: bool = False, label: str = "stage", validate: Callable = stage_finished,
                  finalize: Callable[[int], None] | None = None) -> int:
@@ -136,6 +137,9 @@ def run_segments(d: Path, stems: List[str], inputs: Dict[str, str], parm: Path,
     `inputs` maps each stem to its rendered .in text; `aux` maps every other file
     the stems read (disang.rst, dist3.rst, ...) to its text. `ref` passes each
     segment's starting coordinates as the positional-restraint reference.
+    `engine` is the argv prefix, or a function returning it that is called only
+    when a segment has to run: a finished stage is then checked on a machine
+    without the MD engine (MM/PBSA on another host than the MD).
     """
     aux = aux or {}
     if force:
@@ -152,6 +156,8 @@ def run_segments(d: Path, stems: List[str], inputs: Dict[str, str], parm: Path,
         render.atomic_write_text(d / name, text)
     for i in range(n_done, len(stems)):
         stem = stems[i]
+        if callable(engine):
+            engine = engine()
         rst_in = start_rst if i == 0 else d / f"{stems[i - 1]}.rst7"
         render.atomic_write_text(d / f"{stem}.in", inputs[stem])
         cmd = [*engine, "-O", "-i", f"{stem}.in", "-o", f"{stem}.out",

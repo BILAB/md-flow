@@ -118,7 +118,7 @@ def run_equilibrate(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
     n_stages = 1 + len(npt_steps)
     stems = [f"md{i}" for i in range(1, n_stages + 1)]
     # -ref: each stage restrains positions to the structure it starts from
-    n_done = run_segments(c_eq, stems, dict(zip(stems, inputs)), parm, prev_rst, _engine(cfg),
+    n_done = run_segments(c_eq, stems, dict(zip(stems, inputs)), parm, prev_rst, lambda: _engine(cfg),
                           _run, force=force, aux=aux, ref=True, label="equilibrate")
 
     # discard equilibration trajectories unless the config asks to keep them

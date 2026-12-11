@@ -39,6 +39,21 @@ def test_unchanged_chain_reused_without_engine_calls(tmp_path):
     assert {p.name: p.read_bytes() for p in args[0].iterdir() if p.is_file()} == before
 
 
+def test_finished_chain_does_not_look_up_the_engine(tmp_path):
+    """MM/PBSA on a machine without the MD engine: finished stages are only checked."""
+    args, calls = _chain(tmp_path)
+
+    def no_engine():
+        raise RuntimeError("no pmemd on PATH")
+
+    lazy = (*args[:5], no_engine, args[6])
+    assert mdstage.run_segments(*lazy, label="equilibrate") == 3
+    assert not calls
+    (args[0] / "md3.out").unlink()          # an unfinished segment needs the engine
+    with pytest.raises(RuntimeError, match="no pmemd on PATH"):
+        mdstage.run_segments(*lazy, label="equilibrate")
+
+
 def test_only_latest_segment_record_is_used(tmp_path):
     args, calls = _chain(tmp_path)
     log = args[0] / "run_record.jsonl"

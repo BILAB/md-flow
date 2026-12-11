@@ -848,6 +848,11 @@ def test_mmpbsa_uses_every_production_frame_by_default(tmp_path: Path, monkeypat
     txt = (tmp_path / "g_mmpbsa" / "mmpbsa_per_residue.in").read_text()
     assert "startframe=1, endframe=4000" in txt
     assert mmpbsa.frame_range({"startframe": 21, "endframe": 220, "interval": 1}, 4000) == (21, 220, 1)
+    # the endframe is the last frame read: MMPBSA.py counts (end - start) / interval + 1 frames
+    # without rounding, and its GB pass stops when that is not a whole number
+    assert mmpbsa.frame_range({"startframe": 1, "endframe": 100, "interval": 10}, 100) == (1, 91, 10)
+    assert mmpbsa.frame_range({"startframe": 1, "endframe": None, "interval": 3}, 80) == (1, 79, 3)
+    assert mmpbsa.frame_range({"startframe": 5, "endframe": None, "interval": 3}, 80) == (5, 80, 3)
     with pytest.raises(ValueError, match="do not fit"):
         mmpbsa.frame_range({"startframe": 1, "endframe": 5000, "interval": 1}, 4000)
 

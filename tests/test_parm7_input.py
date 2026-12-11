@@ -71,6 +71,13 @@ def test_input_keys_are_checked_at_load(tmp_path: Path) -> None:
         ("input: {parm7: s.parm7, rst7: [a.rst7, b.rst7]}\n", "lists 2 file\\(s\\) for replicas: 3"),
         (ok + "mmpbsa: {ligand_chains: [B]}\n", "choose the ligand by mmpbsa.ligand_mask"),
         (ok + "restraints:\n  distance:\n    - {atoms: ['A:1@CA', '2@CA']}\n", "has a chain prefix"),
+        ("input: {pdb: c.cif, coordinates_only: true}\n", "input.coordinates_only is read only with input.parm7"),
+        ("input: {parm7: s.parm7, rst7: s.rst7, coordinates_only: true}\n",
+         "coordinates_only would have no effect with start: minimize"),
+        ("input: {parm7: s.parm7, rst7: s.rst7, start: equilibrate, coordinates_only: true}\n",
+         "coordinates_only would have no effect with start: equilibrate"),
+        ("input: {parm7: s.parm7, rst7: s.rst7, start: production, coordinates_only: 1}\n",
+         "coordinates_only must be true or false"),
     ]:
         with pytest.raises(ValueError, match=message):
             _config(tmp_path, text)
@@ -117,8 +124,6 @@ def test_prepare_rejects_what_a_later_stage_could_not_use(tmp_path: Path) -> Non
     with pytest.raises(ValueError, match="has no box"):
         prepare()
     _restart(tmp_path / "system.rst7")
-    with pytest.raises(ValueError, match="has no velocities, but input.start: production"):
-        prepare(_config(tmp_path, "input: {parm7: system.parm7, rst7: system.rst7, start: production}\n"))
     assert not (tmp_path / "a_top" / "complex.parm7").exists()
 
     for label, flag in (("charmm", "CTITLE"), ("urey", "CHARMM_UREY_BRADLEY_COUNT"), ("amoeba", "AMOEBA_FORCEFIELD")):
@@ -141,7 +146,8 @@ def test_prepare_rejects_what_a_later_stage_could_not_use(tmp_path: Path) -> Non
         prepare(_config(tmp_path, "input: {parm7: system.parm7, rst7: a_top/kept.rst7}\n"))
 
     _restart(tmp_path / "system.rst7", velocities=True)
-    prepare(_config(tmp_path, mixed % "production"))     # no positional restraints after equilibrate
+    # no positional restraints after equilibrate
+    prepare(_config(tmp_path, "replicas: 1\n" + mixed % "production"))
     assert (tmp_path / "a_top" / "complex.parm7").is_file()
 
 
@@ -193,6 +199,18 @@ def test_default_start_runs_every_stage_from_the_given_coordinates(tmp_path: Pat
     assert "restraintmask=':1-3 & !@H='" in (tmp_path / "rep01" / "c_eq" / "md1.in").read_text()
     assert "iat=1,3," in (tmp_path / "rep01" / "c_eq" / "disang.rst").read_text()
 
+    # the finished stages are checked again on a machine without the MD engine
+    from mdflow import equilibrate, minimize, production
+
+    def missing(*a):
+        raise RuntimeError("no pmemd on PATH")
+    for mod in (equilibrate, production):
+        monkeypatch.setattr(mod, "_engine", missing)
+    monkeypatch.setattr(minimize, "_pmemd_mpi", missing)
+    ran.clear()
+    again = pipeline.run_replicas(cfg, tmp_path, to_stage="production", replica=1)["rep01"]
+    assert not ran and again["production"] == out["production"]
+
 
 def test_start_feeds_that_stage_and_skips_the_earlier_ones(tmp_path: Path, monkeypatch) -> None:
     from mdflow import gate, pipeline
@@ -227,6 +245,66 @@ def test_start_feeds_that_stage_and_skips_the_earlier_ones(tmp_path: Path, monke
     # rest_pr needs restraints: without them it would silently start at production
     with pytest.raises(ValueError, match="input.start is rest_pr, but that stage does not run"):
         pipeline.run_replicas(_config(tmp_path, text % "rest_pr"), tmp_path, to_stage="production")
+
+
+def test_velocities_are_read_or_drawn_at_the_start_stage(tmp_path: Path, monkeypatch) -> None:
+    from mdflow import pipeline, production
+    _system(tmp_path)
+    _restart(tmp_path / "moving.rst7", velocities=True)
+    _restart(tmp_path / "still.rst7")
+    text = "input: {parm7: system.parm7, rst7: %s, start: %s%s}\n"
+    md = ("md:\n  rest_pr: {total_steps: 200, split_segments: 2}\n"
+          "  pre_pr: {scale: [1.0, 0.1], steps_per_rung: 100}\n"
+          "  production: {total_steps: 200, split_segments: 2}\n")
+    ran = _fake_engines(monkeypatch)
+    monkeypatch.setattr(production, "_concat_segments", lambda *a: None)     # no cpptraj here
+
+    def run(yaml: str, workdir: Path):
+        workdir.mkdir()
+        for name in ("system.parm7", "moving.rst7", "still.rst7"):
+            (workdir / name).write_bytes((tmp_path / name).read_bytes())
+        cfg = _config(workdir, yaml)
+        pipeline.run_replicas(cfg, workdir, to_stage="production")
+        return json.loads((workdir / "a_top" / "prepare_summary.json").read_text())["coordinates"]
+
+    def cntrl(workdir: Path, stage_dir: str, stem: str) -> str:
+        return (workdir / "rep01" / stage_dir / f"{stem}.in").read_text()
+
+    # one restart with velocities for three replicas: all would start identically
+    with pytest.raises(ValueError, match="holds velocities and is the only input.rst7 for replicas: 3"):
+        run(text % ("moving.rst7", "production", "") + md, tmp_path / "refused")
+    assert not ran and not (tmp_path / "refused" / "a_top" / "complex.parm7").exists()
+
+    # replicas: 1 continues the run
+    info = run("replicas: 1\n" + text % ("moving.rst7", "production", "") + md, tmp_path / "one")
+    assert [v["new_velocities"] for v in info.values()] == [False]
+    first = cntrl(tmp_path / "one", "f_pr", "md1")
+    assert "irest=1, ntx=5," in first and "tempi" not in first
+    assert "  ntt=3, gamma_ln=2.0, temp0=300.0,\n" in first        # the line as it was rendered before
+
+    # coordinates only: every replica draws its own velocities, in the first segment alone
+    info = run(text % ("moving.rst7", "production", ", coordinates_only: true") + md, tmp_path / "drawn")
+    assert [v["new_velocities"] for v in info.values()] == [True]
+    first, second = (cntrl(tmp_path / "drawn", "f_pr", stem) for stem in ("md1", "md2"))
+    assert "irest=0, ntx=1," in first and "tempi=300.0, temp0=300.0," in first
+    assert "irest=1, ntx=5," in second and "tempi" not in second
+    assert sorted(p.name for p in (tmp_path / "drawn").glob("rep*")) == ["rep01", "rep02", "rep03"]
+
+    # a file without velocities needs no option
+    info = run(text % ("still.rst7", "rest_pr", "") + md + RESTRAINT, tmp_path / "still")
+    assert [v["new_velocities"] for v in info.values()] == [True]
+    assert "irest=0, ntx=1," in cntrl(tmp_path / "still", "d_rest_pr", "md1")
+    for stage_dir, stem in (("d_rest_pr", "md2"), ("e_pre_pr", "md1"), ("f_pr", "md1")):
+        later = cntrl(tmp_path / "still", stage_dir, stem)
+        assert "irest=1, ntx=5," in later and "tempi" not in later
+    info = run(text % ("still.rst7", "pre_pr", "") + md + RESTRAINT, tmp_path / "ladder")
+    assert "irest=0, ntx=1," in cntrl(tmp_path / "ladder", "e_pre_pr", "md1")
+    assert "irest=1, ntx=5," in cntrl(tmp_path / "ladder", "e_pre_pr", "md2")
+
+    # the option is taken back after prepare: the stage refuses as prepare would have
+    cfg = _config(tmp_path / "drawn", text % ("moving.rst7", "production", "") + md)
+    with pytest.raises(ValueError, match="holds velocities and is the only input.rst7 for replicas: 3"):
+        pipeline.run_replicas(cfg, tmp_path / "drawn", from_stage="production", to_stage="production", force=True)
 
 
 def test_start_equilibrate_measures_the_gate_against_the_given_coordinates(tmp_path: Path, monkeypatch) -> None:

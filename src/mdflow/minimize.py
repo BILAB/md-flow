@@ -118,7 +118,8 @@ def run_minimize(cfg: Dict, workdir: Path, parm: Path, rst: Path,
     for name, text in aux.items():
         render.atomic_write_text(b_min / name, text)
 
-    pm = _pmemd_mpi(cfg)
+    # looked up only when a minimisation has to run (see mdstage.run_segments)
+    pm = _pmemd_mpi(cfg) if n_done < 2 else []
     for i in range(n_done, 2):
         stem = stems[i]
         coords = str(rst) if stem == "min1" else "min1.rst7"

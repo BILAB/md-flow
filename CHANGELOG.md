@@ -18,8 +18,26 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Earlier stages are reported as skipped, and the equilibration gate runs only
   when mdflow runs the equilibration. `start: mmpbsa` reads `input.trajectory`
   and runs MM/PBSA alone.
+- **Velocities at `start: rest_pr`, `pre_pr` or `production`.** A restart that
+  holds velocities is continued from them. A file without velocities gets new
+  ones for each replica, and `input.coordinates_only: true` does the same with a
+  restart that holds velocities (AMBER's `ntx=1` with `irest=0`). Without that
+  option, a single restart that holds velocities is an error with two or more
+  replicas.
 - **`mmpbsa.ligand_mask`**: the ligand of a system given as `input.parm7`, as an
   AMBER mask of residues.
+
+### Fixed
+
+- **GB MM/PBSA stopped with `mmpbsa.interval` of 2 or more.** When the interval
+  did not divide `endframe − startframe`, AmberTools 25 counted one frame too
+  many and an MPI rank of `MMPBSA.py.MPI` could be left without frames. mdflow
+  now passes the last frame that is read as `endframe`. The frames analyzed are
+  the same.
+- **`mdflow run` over finished MD stages looked for the MD engine.** With pmemd
+  or sander as `md.engine`, a run whose MD was finished stopped on a machine
+  without that engine on PATH, for example the one used for MM/PBSA. The engine
+  is now looked up only when a segment has to run.
 
 ## [0.2.0] — 2026-12-10
 

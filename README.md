@@ -217,7 +217,7 @@ runs `prepare` and then that stage; the stages between them do not run, and
 |---|---|---|
 | `minimize` (default) | the system as built | all |
 | `equilibrate` | a minimized structure | equilibration onward. The gate measures the solute CA RMSD from these coordinates |
-| `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with velocities | that stage onward, without the equilibration gate |
+| `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with or without velocities | that stage onward, without the equilibration gate |
 | `mmpbsa` | `input.trajectory` (NetCDF) in place of `input.rst7` | MM/PBSA on that trajectory |
 
 With `minimize` or `equilibrate`, the solute residues must come first in the
@@ -226,12 +226,21 @@ topology, because the positional-restraint mask is
 topology that is neither water nor one of those salt ions, and `prepare` stops
 if water or a salt ion precedes a solute residue.
 
+With `rest_pr`, `pre_pr` or `production`, a restart that holds velocities is
+continued from those velocities. A file without velocities gets new ones, drawn
+for each replica at the temperature of that stage. With
+`input.coordinates_only: true`, mdflow treats a restart that holds velocities
+the same way: it reads only the coordinates and the box, as `ntx=1` with
+`irest=0` does in AMBER.
+
 A list in `input.rst7` or `input.trajectory` has one file per replica, in the
 order of the replicas, and mdflow stops unless its length equals the value of
 the top-level `replicas` key (3 by default). A single file is used for every
-replica. With `rest_pr`, `pre_pr` or `production`, that starts every replica
-from the same coordinates and velocities, so give a list there; with a single
-trajectory, set `replicas: 1`.
+replica. With `rest_pr`, `pre_pr` or `production`, a single restart that holds
+velocities would start every replica from the same coordinates and velocities,
+so mdflow stops when `replicas` is 2 or more. In that case, give a list, set
+`input.coordinates_only: true` or set `replicas: 1`. With a single trajectory,
+set `replicas: 1`.
 
 A parm7 carries no chain IDs. `mmpbsa.ligand_mask` therefore takes the place of
 `receptor_chains` and `ligand_chains`, and restraint atoms are written without a

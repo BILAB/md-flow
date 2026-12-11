@@ -174,14 +174,17 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
     if original_pdb.is_file() and not imported:
         cif_or_pdb = original_pdb
 
+    # new_vel: the stage starts from input.rst7 and draws new velocities
     runners = {
-        "minimize": lambda prev: minimize.run_minimize(cfg, rundir, parm, prev, force=force),
-        "equilibrate": lambda prev: equilibrate.run_equilibrate(cfg, rundir, parm, prev, cif_or_pdb,
-                                                                force=force, replica=rep),
-        "rest_pr": lambda prev: restrained.run_rest_pr(cfg, rundir, parm, prev, force=force, replica=rep),
-        "pre_pr": lambda prev: restrained.run_pre_pr(cfg, rundir, parm, prev, force=force, replica=rep),
-        "production": lambda prev: production.run_production(cfg, rundir, parm, prev, force=force,
-                                                             replica=rep),
+        "minimize": lambda prev, new_vel: minimize.run_minimize(cfg, rundir, parm, prev, force=force),
+        "equilibrate": lambda prev, new_vel: equilibrate.run_equilibrate(
+            cfg, rundir, parm, prev, cif_or_pdb, force=force, replica=rep),
+        "rest_pr": lambda prev, new_vel: restrained.run_rest_pr(
+            cfg, rundir, parm, prev, force=force, replica=rep, new_velocities=new_vel),
+        "pre_pr": lambda prev, new_vel: restrained.run_pre_pr(
+            cfg, rundir, parm, prev, force=force, replica=rep, new_velocities=new_vel),
+        "production": lambda prev, new_vel: production.run_production(
+            cfg, rundir, parm, prev, force=force, replica=rep, new_velocities=new_vel),
     }
     def _gate_passed() -> None:
         """Equilibration gate, checked once before the first post-eq stage runs."""
@@ -217,10 +220,9 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
         if idx >= start:
             if idx > STAGES.index("equilibrate"):
                 _gate_passed()
-            if imported and stage == entry:
-                topology.require_velocities(rst, stage)
+            new_vel = imported and stage == entry and topology.draws_velocities(cfg, rst, stage)
             track.begin(stage)
-            prev = runners[stage](prev)
+            prev = runners[stage](prev, new_vel)
             results[stage] = str(prev)
             track.end(stage, prev)
             continue

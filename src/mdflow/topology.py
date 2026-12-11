@@ -274,21 +274,35 @@ def _restart_info(path: Path) -> Dict:
             "box": [float(x) for x in rst.box] if rst.hasbox else None}
 
 
-def require_velocities(rst: Path, stage: str) -> None:
-    """rest_pr, pre_pr and production continue a run (irest=1), so the restart
-    that input.start hands them must carry velocities."""
-    if stage in ("rest_pr", "pre_pr", "production") and not _restart_info(rst)["velocities"]:
-        raise ValueError(f"{rst} has no velocities, but input.start: {stage} continues a run "
-                         f"(irest=1). Give the restart of an equilibrated run, or start at "
-                         f"minimize or equilibrate")
+def draws_velocities(cfg: Dict, rst: Path, stage: str) -> bool:
+    """Whether `stage`, entered from the input coordinates `rst`, draws new
+    velocities (irest=0, ntx=1) instead of continuing the run saved in the file
+    (irest=1, ntx=5): with input.coordinates_only, or when the file holds none.
+    minimize and equilibrate never read velocities.
+
+    One restart with velocities for several replicas would start them all from
+    the same coordinates and velocities, which is refused."""
+    from .config import VELOCITY_STAGES, input_files
+    if stage not in VELOCITY_STAGES:
+        return False
+    if cfg["input"].get("coordinates_only") or not _restart_info(rst)["velocities"]:
+        return True
+    n = int(cfg.get("replicas", 1))
+    if n > 1 and len(input_files(cfg, "rst7")) == 1:
+        raise ValueError(
+            f"{rst} holds velocities and is the only input.rst7 for replicas: {n}, so every "
+            f"replica would start from the same coordinates and velocities. Give one restart per "
+            f"replica as a list, set input.coordinates_only: true to draw new velocities for each "
+            f"replica, or set replicas: 1")
+    return False
 
 
 def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) -> Dict:
     """Fail on what would otherwise surface in a later stage, or not at all: a
     force field mdflow has not been validated with, a topology and coordinates of
-    different systems, no periodic box, a net charge, a restart without velocities
-    for a stage that continues a run."""
-    from .config import entry_stage
+    different systems, no periodic box, a net charge, one restart with velocities
+    for several replicas of a stage that continues a run."""
+    from .config import VELOCITY_STAGES, entry_stage
     if not parm.is_file() or parm.stat().st_size == 0:
         raise FileNotFoundError(f"input.parm7 is missing or empty: {parm}")
     flags = _parm7_flags(parm)
@@ -320,7 +334,8 @@ def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) 
         if info["box"] is None:
             raise ValueError(f"{src} has no box. mdflow runs periodic systems only; solvate the "
                              f"system and save the coordinates with the box")
-        require_velocities(src, start)
+        if start in VELOCITY_STAGES:
+            info["new_velocities"] = draws_velocities(cfg, src, start)
         summary["coordinates"][str(src)] = info      # by path: replicas may share a file name
     for src in trajs:
         if not src.is_file():
