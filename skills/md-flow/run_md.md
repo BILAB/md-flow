@@ -166,7 +166,7 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   exits 255 with `... no kernel image is available for execution on the
   device`, your pmemd was built against CUDA < 12.8 and lacks `sm_120`
   kernels. Pick a newer pmemd, rebuild it, or run on a CC 8.x/9.x GPU.
-  See README "picking AMBER versions" for details.
+  See "picking AMBER versions" in `docs/engines.md` for details.
 - **mpi4py in AMBER python**: AmberTools 25 ships `mpi4py`; older AMBER 24
   trees may need a one-time `<AMBERHOME>/miniconda/bin/python -m pip install
   mpi4py` to make `MMPBSA.py.MPI` work.

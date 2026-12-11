@@ -15,7 +15,7 @@ middle atom. AMBER's `&rst` takes both through the same `iat` list and applies
 (Amber25 manual p.631).
 
 An angle is restrained directly rather than through a 1-3 distance, whose
-window drifts with the distance being sampled (README, "restraints").
+window drifts with the distance being sampled (docs/configuration.md, "restraints").
 
 Output is a `disang.rst` block:
 

@@ -4,6 +4,18 @@ All notable changes to this project will be documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Documentation: the README keeps the overview, the installation, a first run
+  and a list of pages. The details moved to pages under `docs/` (running the
+  pipeline, configuration, systems built elsewhere, engines and AMBER builds,
+  HPC submission, trajectory analysis, scope and known limits, agent skills and
+  MCP), and four figures show the workflow, the restraints of each stage, the
+  output directories and `input.start`. The source distribution and
+  `share/mdflow` of the wheel include `docs/`.
+
 ## [0.3.0] — 2026-12-11
 
 ### Added

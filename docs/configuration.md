@@ -1,0 +1,85 @@
+# Configuration
+
+English | [日本語](configuration.ja.md)
+
+`system.yaml` holds the settings of the MD and of MM/PBSA. The smallest working
+file is in the [README](../README.md#config-minimum).
+
+## water models other than OPC
+
+A `forcefield.water` other than `opc` also needs `water_box`, `water_frcmod`, and
+`ions_frcmod` (TIP3P: `TIP3PBOX`, `frcmod.tip3p`, `frcmod.ionsjc_tip3p`); mdflow stops at
+load time otherwise, since the box and the ion parameters would still be OPC's.
+
+## solute structure in `input.pdb`
+
+`prepare` copies `input.pdb` to `a_top/complex.cif`, and the `equilibrate` stage
+sizes its positional-restraint mask from that file as
+`:1-{n_solute_residues} & !@H=`. The count comes from
+`pdb.solute_residue_count()`, which skips water and the salt ions (`Na+`, `Cl-`,
+`K+`; the residue names are in `defaults.py`), so crystal waters carried in the
+input do **not** end up restrained, while other ions such as Mg²⁺ count as
+solute. The mask needs the solute residues first in the topology: tleap moves
+the water behind them but keeps the input order of everything else. A salt ion
+(`NA`, `CL`, `K`) listed before a ligand in the input would therefore sit inside
+the mask and push the ligand out of it, so `equilibrate` stops with an error
+naming that residue; list such ions after the ligand, or drop them.
+
+Check it once per system — the stage prints the mask it derived, `c_eq/md1.in`
+records what was used, and the equilibration gate compares the two:
+
+```console
+$ grep restraintmask rep01/c_eq/md1.in
+  ntr=1, restraintmask=':1-234 & !@H=', restraint_wt=10.0,
+```
+
+## restraints: two atoms give a distance, three give an angle
+
+```yaml
+restraints:
+  distance:
+    - atoms: [":11@OG", ":234@PG"]          # 2 atoms -> distance, Angstrom
+      r1: 0.0
+      r2: 0.5
+      r3: 3.3
+      r4: 8.0
+      k: 10.0                               # kcal/mol/A^2
+      comment: forming bond
+    - atoms: [":453@O44", ":453@C66", ":453@CAH"]   # 3 atoms -> ANGLE about the middle one
+      r1: 0.0                               # r1..r4 in DEGREES
+      r2: 85.0
+      r3: 135.0
+      r4: 180.0
+      k: 100.0                              # kcal/mol/rad^2  (AMBER uses k*dtheta^2, no 1/2)
+      comment: Buergi-Dunitz window
+```
+
+Both forms go into the same `disang.rst` and are applied by `minimize`,
+`equilibrate`, `rest_pr`, and `pre_pr` (and by `production` with
+`md.production.restraints: true`).
+
+**Do not encode an angle as a 1–3 distance.** The law-of-cosines conversion has to
+assume fixed lengths for the two angle-defining legs, so the angle window drifts with the
+distance being sampled: an 85–135° window converted at r = 3.6 Å (with a 1.239 Å
+C=O) becomes 94–156° at r = 3.40 Å and 78–123° at r = 3.76 Å. It also leaves
+an escape route — holding the angle at 75° and letting r grow to 3.83 Å
+satisfies the 1–3 floor equally well — so tightening the surrogate drives the
+*distance* out instead of fixing the angle.
+
+## equilibration options worth knowing
+
+| key (under `md.equilibrate`) | default | reason to change it |
+|---|---|---|
+| `keep_trajectories` | `true` | `false` deletes `c_eq/md*.nc` after the stage. Keep them to inspect the equilibration or to re-measure a restrained coordinate afterwards. |
+| `ntwx` | 5000 | 10 ps/frame, about 100 frames over the default 1 ns equilibration. |
+| `dumpfreq` | `ntwx` | Steps between restraint-trace records (`<segment>_dist.dat`). AMBER writes the `DUMPAVE` file **only** when a `DUMPFREQ` weight change is present, so this is what makes the restraint trace exist. |
+
+## defaults
+
+Numerical MD and MM/PBSA defaults live in `src/mdflow/defaults.py`. Override them
+in `system.yaml`; never hand-edit a rendered `.in` file. Analysis windows, block
+size, PCA component count, and snapshot method/count/seed require explicit inputs.
+See [methods and default-value rationale](../skills/md-flow/methods_and_defaults.md)
+for primary references, exact settings, and the limits of the validation evidence.
+Reports should cite the methods actually used and justify overrides with their
+values, units, and sources or practical reasons.

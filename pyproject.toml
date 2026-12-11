@@ -65,6 +65,8 @@ mdflow = ["templates/*.j2", "templates/*.mdp", "templates/*.md", "templates/*.ht
 
 [tool.setuptools.data-files]
 "share/mdflow" = ["README.md", "README.ja.md", "benchmark.md", "benchmark.ja.md"]
+"share/mdflow/docs" = ["docs/*.md"]
+"share/mdflow/docs/figures" = ["docs/figures/*.svg"]
 "share/mdflow/examples/1ubq_protein" = ["examples/1ubq_protein/*"]
 "share/mdflow/examples/trypsin_benzamidine" = ["examples/trypsin_benzamidine/*"]
 "share/mdflow/.claude-plugin" = [".claude-plugin/plugin.json"]

@@ -13,6 +13,7 @@ include benchmark.ja.md
 
 graft skills
 graft examples
+graft docs
 
 recursive-include src/mdflow/templates *.j2 *.mdp *.md *.html *.css
 recursive-include src/mdflow/sites *.yaml
