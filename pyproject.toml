@@ -36,7 +36,7 @@ dependencies = [
 
 [project.optional-dependencies]
 report = ["matplotlib>=3.6"]
-mcp = ["mcp>=1.0"]
+mcp = ["mcp>=1.0,<2"]       # the server uses the 1.x low-level API
 openmm = ["openmm>=8.1"]
 cupotential = ["nv-openmm-plugin"]   # Linux x86-64, Python 3.12, OpenMM 8.4 CUDA; see skills/md-flow/engines.md
 test = ["pytest>=7", "scipy"]

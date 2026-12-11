@@ -38,6 +38,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or sander as `md.engine`, a run whose MD was finished stopped on a machine
   without that engine on PATH, for example the one used for MM/PBSA. The engine
   is now looked up only when a segment has to run.
+- **The `mcp` extra installed an MCP SDK that the server does not start with.**
+  A new install of the extra took version 2 of the `mcp` package, and
+  `mdflow-mcp` stopped at start with `'Server' object has no attribute
+  'list_tools'`. The extra now requires `mcp>=1.0,<2`.
 
 ## [0.2.0] — 2026-12-10
 
