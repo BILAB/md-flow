@@ -2,7 +2,19 @@
 
 [English](configuration.md) | 日本語
 
-`system.yaml` には MD と MM/PBSA の設定を記述します。最小限の例は [README](../README.ja.md#最小限の設定) にあります。
+`system.yaml` には MD と MM/PBSA の設定を記述します。`mdflow init NAME` を実行すると、雛形が `NAME/system.yaml` に書き出されます。
+
+## 最小限の system.yaml
+
+```yaml
+input: { pdb: complex.cif }
+forcefield: { protein: ff19SB, water: opc, general: gaff2 }
+mmpbsa:
+  receptor_chains: [A]
+  ligand_chains: [B]
+  method: gb             # or pb (Poisson-Boltzmann; settings under mmpbsa.pb)
+hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own profile YAML
+```
 
 ## OPC 以外の水モデル
 
