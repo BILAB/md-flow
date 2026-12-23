@@ -90,9 +90,9 @@ What can still stop or mislead a run, and what to do about it.
   and the log lists every ion that does.
 - **`solvent.ion_pos` and `ion_neg` take these monovalent ions only.** Build a system with other
   salt elsewhere and give it as `input.parm7`.
-- **The MM/PBSA decomposition stops at K⁺, Mn, Fe, Co, Ni and Cu.** sander has no surface
-  parameters for these atom types. `mmpbsa.decomp: []` computes the binding energy without a
-  decomposition.
+- **The GB decomposition stops at K⁺, Mn, Fe, Co, Ni and Cu,** because sander has no surface
+  parameters for these atom types. Set `mmpbsa.decomp: []` for the binding energy without a
+  decomposition, or `mmpbsa.method: pb`.
 - **`mdflow submit` with `site: local`** runs the whole pipeline inside the call and prints at
   the end; UGE's `-pe` goes through `extra_pbs_directives`; a profile's `mpi_np_minimize: 16`
   stays when `hpc.ncpus` is lowered.

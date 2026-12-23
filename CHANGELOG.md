@@ -25,12 +25,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A box too small for one ion pair at the requested concentration is accepted.
 - **A disulfide between chains with crystal water between them** stopped the second
   LEaP run.
+- **MM/PBSA of a ligand in the chain of the protein** was not possible with
+  `input.pdb`. `mmpbsa.ligand_mask` now works there too.
 - A cofactor in the chain of the ligand can be assigned to the receptor by
   `mmpbsa.receptor_extra`, which also takes `CHAIN:NUMBER`.
 - A bound water or salt ion can be kept for MM/PBSA by its residue number
   (`strip_mask: ":WAT,Na+,Cl-,K+&!:305"`). Spaces in the mask are allowed.
-- **The MM/PBSA decomposition of a complex with K⁺, Mn, Fe, Co, Ni or Cu** ended in
-  an unexplained error of MMPBSA.py. The message now gives the reason, and
+- **The GB decomposition of a complex with K⁺, Mn, Fe, Co, Ni or Cu** ended in an
+  unexplained error of MMPBSA.py. The message now gives the reason, and
   `mmpbsa.decomp: []` computes the binding energy without a decomposition.
 - **The MCP server did not start with the MCP SDK 2.x**, which `conda-env.yml`
   installed. It runs with 1.x and 2.x.

@@ -126,8 +126,8 @@ def _run_mmpbsa_py(cmd: List[str], e_mm: Path, method: str) -> None:
         if not bad:
             raise
         raise RuntimeError(f"sander has no surface parameters for the atom type(s) {', '.join(bad)}, which the "
-                           f"energy decomposition needs. Set mmpbsa.decomp: [] in system.yaml for the binding "
-                           f"energy without a decomposition") from exc
+                           f"GB energy decomposition needs. In system.yaml set mmpbsa.decomp: [] for the binding "
+                           f"energy without a decomposition, or mmpbsa.method: pb") from exc
     header = "POISSON BOLTZMANN" if method == "pb" else "GENERALIZED BORN"
     results = e_mm / cmd[cmd.index("-o") + 1]
     if header not in results.read_text(errors="replace").upper():
@@ -137,14 +137,15 @@ def _run_mmpbsa_py(cmd: List[str], e_mm: Path, method: str) -> None:
 def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
                cif_or_pdb: Path | None) -> Dict[str, str]:
     """`cif_or_pdb` is the input structure whose chains name receptor and ligand,
-    or None for a topology that has none (input.parm7: mmpbsa.ligand_mask)."""
+    or None for a topology that has none (input.parm7). mmpbsa.ligand_mask takes the
+    place of the chains in either case."""
     workdir = Path(workdir).resolve()
     e_mm = workdir / "g_mmpbsa"
     e_mm.mkdir(parents=True, exist_ok=True)
 
     top = load_topology(parm)
     mb = {**cfg["mmpbsa"], "strip_mask": strip_mask(cfg, parm)}
-    if cif_or_pdb is None:
+    if cif_or_pdb is None or mb.get("ligand_mask"):
         masks = pdblib.mmpbsa_masks_from_ligand_mask(top, mb.get("ligand_mask"), mb["strip_mask"])
     else:
         masks = pdblib.derive_mmpbsa_masks(

@@ -503,7 +503,9 @@ def derive_mmpbsa_masks(
         raise ValueError(
             f"Cannot derive ligand mask: structure has only {len(chain_ids)} "
             f"chain(s) and `ligand_chains` was not specified. Set "
-            f"`mmpbsa.ligand_chains` explicitly in system.yaml."
+            f"`mmpbsa.ligand_chains` explicitly in system.yaml, or "
+            f"`mmpbsa.ligand_mask` (e.g. ':LIG') if the ligand shares the "
+            f"chain of the protein."
         )
     if not rc:
         raise ValueError(
@@ -590,9 +592,9 @@ def _mmpbsa_masks(receptor_indices: List[int], ligand_indices: List[int], n_solu
 
 
 def mmpbsa_masks_from_ligand_mask(topology, ligand_mask: str | None, strip_mask: str) -> Dict:
-    """Residue masks for the solvent-stripped complex of a topology without chain
-    IDs (input.parm7): `ligand_mask` selects the ligand residues in the full
-    topology, and everything else the strip mask keeps is the receptor."""
+    """Residue masks for the solvent-stripped complex: `ligand_mask` selects the ligand
+    residues in the full topology, and everything else the strip mask keeps is the
+    receptor. A topology without chain IDs (input.parm7) has no other way."""
     if not ligand_mask:
         raise ValueError("mmpbsa.ligand_mask is required with input.parm7: the AMBER mask of the "
                          "ligand residues in the topology, e.g. ':291'")

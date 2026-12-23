@@ -129,6 +129,25 @@ def test_receptor_extra_wins_over_the_ligand_chain(tmp_path: Path) -> None:
         masks(["C:9"])
 
 
+def test_ligand_in_the_chain_of_the_protein(tmp_path: Path, monkeypatch) -> None:
+    """Deposited structures give a ligand the chain ID of its protein, so chains cannot tell them apart."""
+    from mdflow import mmpbsa
+    cfg = _config(tmp_path, "input: {pdb: in.pdb}\nmmpbsa: {ligand_mask: ':LIG', decomp: []}\n")
+    source = tmp_path / "in.pdb"
+    source.write_text("".join(_line(i, "CA", r, "A", i) for i, r in enumerate(["ALA", "LIG", "MG"], start=1)) + "END\n")
+    parm = _parm(tmp_path / "s.parm7", ["ALA", "LIG", "MG", "WAT"])
+
+    def program(cmd, cwd):
+        if cmd[0] == "MMPBSA.py":
+            (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text("GENERALIZED BORN:\n")
+    monkeypatch.setattr(mmpbsa, "_run", program)
+    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 2)
+    monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda max_ranks=None: ["MMPBSA.py"])
+    mmpbsa.run_mmpbsa(cfg, tmp_path, parm, tmp_path / "md.nc", source)
+    text = (tmp_path / "g_mmpbsa/mmpbsa.in").read_text()
+    assert "receptor_mask=':1-1,3-3', ligand_mask=':2-2'" in text
+
+
 # ---------------------------------------------------------------- building a system
 
 

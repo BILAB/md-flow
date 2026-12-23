@@ -16,6 +16,8 @@ mmpbsa:
 hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own profile YAML
 ```
 
+PDB の登録構造の多くのように、リガンドの鎖 ID がタンパク質と同じ場合は、鎖の代わりに `ligand_mask` を指定します。`mmpbsa: { ligand_mask: ":LIG" }` はリガンドを残基名で選択し、それ以外をすべて受容体とします。
+
 ## OPC 以外の水モデル
 
 `forcefield.water` に `opc` 以外を指定する場合は、`water_box`、`water_frcmod`、`ions_frcmod` の設定も必要です（TIP3P なら `TIP3PBOX`、`frcmod.tip3p`、`frcmod.ionsjc_tip3p`）。これらを省略すると水ボックスとイオンのパラメータが OPC のままになってしまうため、mdflow は設定の読み込み時に停止します。

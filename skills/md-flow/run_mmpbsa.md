@@ -63,9 +63,11 @@ the ions that stay in the complex. Partial-residue stripping, overlapping recept
 selections, and retained residues without an unambiguous source-chain mapping
 are rejected.
 
-A system given as `input.parm7` has no chain IDs. Set `mmpbsa.ligand_mask` to an
-AMBER mask of the ligand residues in the solvated topology, for example `":311"`
-or `":LIG"`; every other residue that `strip_mask` keeps is the receptor.
+A ligand in the chain of the protein cannot be named by its chain, and a system
+given as `input.parm7` has no chain IDs. In both cases set `mmpbsa.ligand_mask`
+to an AMBER mask of the ligand residues in the solvated topology, for example
+`":311"` or `":LIG"`; every other residue that `strip_mask` keeps is the
+receptor. It cannot be combined with the chain settings.
 `receptor_chains`, `ligand_chains` and `receptor_extra` are errors with
 `input.parm7`. A mask that selects part of a residue, a stripped residue or no
 residue is rejected, and so is a system in which water or salt ions remain after
@@ -114,10 +116,10 @@ mmpbsa:
   decomp: [2]           # per-residue only
 ```
 
-The decomposition stops with `bad atom type` if the complex keeps K⁺, Mn, Fe,
-Co, Ni or Cu, for which sander has no surface parameters. Use `decomp: []`: the
-binding energy is then computed without a decomposition, and only
-`RESULTS_MMPBSA.dat` is written.
+With `method: gb`, the decomposition stops with `bad atom type` if the complex
+keeps K⁺, Mn, Fe, Co, Ni or Cu, for which sander has no surface parameters. Use
+`decomp: []` (binding energy without a decomposition; only `RESULTS_MMPBSA.dat`
+is written) or `method: pb`.
 
 ## decomposition output
 

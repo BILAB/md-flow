@@ -109,7 +109,7 @@ def _default_config() -> Dict[str, Any]:
             "receptor_chains": None,
             "ligand_chains": None,
             "receptor_extra": [],
-            "ligand_mask": None,        # with input.parm7: AMBER mask of the ligand residues
+            "ligand_mask": None,        # AMBER mask of the ligand residues, in place of the chains
         },
         "hpc": copy.deepcopy(defaults.DEFAULT_HPC),
     }
@@ -193,9 +193,11 @@ def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> N
         given = [k for k in ("rst7", "start", "trajectory", "coordinates_only") if inp[k]]
         if given:
             raise ValueError(f"{path}: input.{given[0]} is read only with input.parm7")
-        if cfg["mmpbsa"]["ligand_mask"]:
-            raise ValueError(f"{path}: mmpbsa.ligand_mask is read only with input.parm7; with "
-                             f"input.pdb the ligand is chosen by mmpbsa.ligand_chains")
+        chains = [k for k in ("receptor_chains", "ligand_chains", "receptor_extra")
+                  if (user_cfg.get("mmpbsa") or {}).get(k)]
+        if cfg["mmpbsa"]["ligand_mask"] and chains:
+            raise ValueError(f"{path}: give mmpbsa.ligand_mask or mmpbsa.{chains[0]}, not both: the mask "
+                             f"alone selects the ligand, and everything else is the receptor")
         return
     if inp["pdb"]:
         raise ValueError(f"{path}: give input.pdb or input.parm7, not both")

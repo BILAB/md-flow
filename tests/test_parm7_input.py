@@ -61,7 +61,7 @@ def test_input_keys_are_checked_at_load(tmp_path: Path) -> None:
         ("input: {}\n", "input.pdb, or input.parm7 with input.rst7, is required"),
         ("input: {pdb: c.cif, parm7: s.parm7, rst7: s.rst7}\n", "not both"),
         ("input: {pdb: c.cif, rst7: s.rst7}\n", "input.rst7 is read only with input.parm7"),
-        ("input: {pdb: c.cif}\nmmpbsa: {ligand_mask: ':3'}\n", "ligand_mask is read only with input.parm7"),
+        ("input: {pdb: c.cif}\nmmpbsa: {ligand_mask: ':3', ligand_chains: [B]}\n", "not both"),
         ("input: {parm7: s.parm7}\n", "input.rst7 is required"),
         (ok + "forcefield: {water: opc}\n", "forcefield would have no effect"),
         (ok + "solvent: {buffer_A: 12.0}\n", "solvent would have no effect"),

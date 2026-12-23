@@ -17,6 +17,10 @@ mmpbsa:
 hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own profile YAML
 ```
 
+If the ligand has the chain ID of the protein, as in most deposited structures,
+give `ligand_mask` in place of the chains: `mmpbsa: { ligand_mask: ":LIG" }`
+selects the ligand by its residue name, and everything else is the receptor.
+
 ## water models other than OPC
 
 A `forcefield.water` other than `opc` also needs `water_box`, `water_frcmod`, and
