@@ -14,7 +14,7 @@ the first run.
 | [HPC submission](hpc.md) | site profiles, `mdflow submit` |
 | [Trajectory analysis and reports](analysis.md) | `analysis.yaml`, `mdflow analyze`, `mdflow sample`, `mdflow report` |
 | [Scope and known limits](scope_and_limits.md) | supported force fields, other stacks, what can stop or mislead a run |
-| [Agent skills and MCP](agents.md) | MCP server, the `md-flow` and `mdflow-parameters` skills |
+| [Agent skills and MCP](agents.md) | MCP server, the `mdflow` and `mdflow-parameters` skills |
 | [Validation scope](../benchmark.md) | systems, models and tests of the release validation |
 | [Validation record](validation.md) | what was run on which engine, platform and version, and the results |
 | [Examples](../examples/) | `1ubq_protein/` (install verification), `trypsin_benzamidine/` (protein–ligand workflow) |

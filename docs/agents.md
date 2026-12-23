@@ -12,12 +12,12 @@ claude mcp add mdflow -- mdflow-mcp
 ```
 
 Claude Code can then call `prepare`, `run`, `render_submit_script`, `status`,
-and per-stage tools. See [`skills/md-flow/mcp_usage.md`](../skills/md-flow/mcp_usage.md)
+and per-stage tools. See [`skills/mdflow/mcp_usage.md`](../skills/mdflow/mcp_usage.md)
 for the full tool list and input schemas.
 
 ## skills
 
-`skills/` holds `md-flow` and the supporting `mdflow-parameters` bundle. The
+`skills/` holds `mdflow` and the supporting `mdflow-parameters` bundle. The
 same Markdown resources work with Claude Code, Codex, and Antigravity. Keep both
 bundles together so that parameter references resolve.
 
@@ -25,14 +25,14 @@ For Claude Code, copy the bundles or load this repository as a local plugin:
 
 ```bash
 cp -r skills/* ~/.claude/skills/
-claude --plugin-dir /absolute/path/to/md-flow
+claude --plugin-dir /absolute/path/to/mdflow
 ```
 
 For Codex, copy both bundles into `~/.agents/skills/` or import the repository's
 `.codex-plugin/plugin.json` through a supported plugin import. Antigravity uses
 `.antigravity-plugin/plugin.json`; `agy plugin validate --strict .` checks it.
 
-`skills/md-flow/` ships:
+`skills/mdflow/` ships:
 
 | file | scope |
 | --- | --- |

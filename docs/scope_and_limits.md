@@ -17,7 +17,7 @@ documented GAFF/AM1-BCC combination with `forcefield.general: gaff`; keep
 each model's charges, typing, and bonded parameters together. PySCF can supply
 the HF/ESP calculation for RESP, followed by AmberTools `resp`; matching the
 surface grid and validating its export are required before claiming backend
-equivalence. See `skills/md-flow/forcefield_setup.md` for the preparation routes.
+equivalence. See `skills/mdflow/forcefield_setup.md` for the preparation routes.
 
 If you need a different stack:
 

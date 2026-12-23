@@ -1,14 +1,14 @@
-# md-flow
+# mdflow
 
 English | [日本語](README.ja.md)
 
-<img src="https://raw.githubusercontent.com/BILAB/md-flow/main/docs/figures/overview.svg" alt="mdflow run reads system.yaml and a structure (CIF or PDB), or a parm7 and rst7 built elsewhere. prepare builds the solvated, neutralized system once in a_top. For each of three independent replicas, mdflow then runs minimize, equilibrate, the equilibration gate, rest_pr (restraints at full strength, 50 ns), pre_pr (restraints released stepwise, about 10 ns), production (unrestrained, 200 ns) and mmpbsa; rest_pr and pre_pr run only when restraints are set, and the MD engine is pmemd, sander or OpenMM. mdflow analyze, mdflow sample and mdflow report then turn the production trajectories and analysis.yaml into analysis results, snapshots and report.html.">
+<img src="https://raw.githubusercontent.com/BILAB/mdflow/main/docs/figures/overview.svg" alt="mdflow run reads system.yaml and a structure (CIF or PDB), or a parm7 and rst7 built elsewhere. prepare builds the solvated, neutralized system once in a_top. For each of three independent replicas, mdflow then runs minimize, equilibrate, the equilibration gate, rest_pr (restraints at full strength, 50 ns), pre_pr (restraints released stepwise, about 10 ns), production (unrestrained, 200 ns) and mmpbsa; rest_pr and pre_pr run only when restraints are set, and the MD engine is pmemd, sander or OpenMM. mdflow analyze, mdflow sample and mdflow report then turn the production trajectories and analysis.yaml into analysis results, snapshots and report.html.">
 
-**md-flow** runs **AMBER-force-field molecular dynamics** of an enzyme–substrate
+**mdflow** runs **AMBER-force-field molecular dynamics** of an enzyme–substrate
 complex, from one structure and one `system.yaml` to **MM/PBSA** binding energies,
 trajectory analysis, native-frame snapshots and a reproducible report.
 MD runs on pmemd, sander or OpenMM, optionally accelerated by NVIDIA cuPotential.
-The Python package and CLI are `mdflow`; the agent skill is `md-flow`.
+The Python package, the CLI and the agent skill are all called `mdflow`.
 
 You can check the whole MD path on your machine in a **single command**:
 
@@ -57,8 +57,8 @@ All documentation pages are listed in [docs/index.md](docs/index.md).
 ## Installation
 
 ```bash
-git clone https://github.com/BILAB/md-flow
-cd md-flow
+git clone https://github.com/BILAB/mdflow
+cd mdflow
 conda env create -n mdflow -f conda-env.yml   # AmberTools + GROMACS from conda-forge
 conda activate mdflow
 pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optional
@@ -91,7 +91,7 @@ and `sample` and `report` read that directory with `-a`.
 
 ## Agent skills
 
-`skills/` holds the `md-flow` skill and the supporting `mdflow-parameters`
+`skills/` holds the `mdflow` skill and the supporting `mdflow-parameters`
 bundle for ligands, cofactors and modified residues that tleap does not know.
 Copy both into `~/.claude/skills/` for Claude Code or `~/.agents/skills/` for
 Codex. Structure prediction and docking belong to the separate `pairzyme`

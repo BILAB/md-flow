@@ -95,7 +95,7 @@ satisfies the 1–3 floor equally well — so tightening the surrogate drives th
 Numerical MD and MM/PBSA defaults live in `src/mdflow/defaults.py`. Override them
 in `system.yaml`; never hand-edit a rendered `.in` file. Analysis windows, block
 size, PCA component count, and snapshot method/count/seed require explicit inputs.
-See [methods and default-value rationale](../skills/md-flow/methods_and_defaults.md)
+See [methods and default-value rationale](../skills/mdflow/methods_and_defaults.md)
 for primary references, exact settings, and the limits of the validation evidence.
 Reports should cite the methods actually used and justify overrides with their
 values, units, and sources or practical reasons.

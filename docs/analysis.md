@@ -2,7 +2,7 @@
 
 English | [日本語](analysis.ja.md)
 
-Use [the analysis reference](../skills/md-flow/analysis.md) to write `analysis.yaml`
+Use [the analysis reference](../skills/mdflow/analysis.md) to write `analysis.yaml`
 from the actual topology and trajectories. The frame windows and atom selections
 are explicit; there are no universal NAC thresholds. Fit before RMSF and use
 one common PCA basis for replica comparisons. Measure substrate pose after the

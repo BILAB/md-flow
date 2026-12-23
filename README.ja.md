@@ -1,10 +1,10 @@
-# md-flow
+# mdflow
 
 [English](README.md) | 日本語
 
 <img src="docs/figures/overview.ja.svg" alt="mdflow run は system.yaml と構造（CIF または PDB）、または別のツールで構築した parm7 と rst7 を読み込む。prepare が溶媒和と中和を行った系を a_top に 1 回だけ構築する。続いて、独立した 3 つのレプリカのそれぞれで、minimize、equilibrate、平衡化の判定（gate）、rest_pr（最大強度の拘束、50 ns）、pre_pr（拘束を段階的に解除、約 10 ns）、production（拘束なし、200 ns）、mmpbsa が実行される。rest_pr と pre_pr は拘束を設定した場合のみ実行され、MD エンジンは pmemd、sander、OpenMM のいずれか。mdflow analyze、mdflow sample、mdflow report が、production のトラジェクトリと analysis.yaml から解析結果、スナップショット、report.html を作る。">
 
-**md-flow** は、酵素–基質複合体の **AMBER 力場による分子動力学（MD）** を、1 つの構造と 1 つの `system.yaml` から実行します。続けて、**MM/PBSA** による結合エネルギーの計算、トラジェクトリの解析、元フレームのスナップショットの採取、再現可能な報告書の作成までを行います。MD は pmemd、sander、OpenMM のいずれかで実行し、NVIDIA cuPotential による高速化も可能です。Python パッケージと CLI は `mdflow`、agent skill は `md-flow` です。
+**mdflow** は、酵素–基質複合体の **AMBER 力場による分子動力学（MD）** を、1 つの構造と 1 つの `system.yaml` から実行します。続けて、**MM/PBSA** による結合エネルギーの計算、トラジェクトリの解析、元フレームのスナップショットの採取、再現可能な報告書の作成までを行います。MD は pmemd、sander、OpenMM のいずれかで実行し、NVIDIA cuPotential による高速化も可能です。Python パッケージ、CLI、agent skill の名前は、いずれも `mdflow` です。
 
 MD の全行程が手元の環境で動くことを、**1 つのコマンド**で確認できます。
 
@@ -52,8 +52,8 @@ mdflow status -c mysys/system.yaml
 ## インストール
 
 ```bash
-git clone https://github.com/BILAB/md-flow
-cd md-flow
+git clone https://github.com/BILAB/mdflow
+cd mdflow
 conda env create -n mdflow -f conda-env.yml   # AmberTools + GROMACS from conda-forge
 conda activate mdflow
 pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optional
@@ -79,7 +79,7 @@ MD のサブコマンドには `-c system.yaml` を指定します。`analyze` �
 
 ## agent skill
 
-`skills/` には、`md-flow` skill と、tleap が扱えないリガンド・補因子・修飾残基のための補助の `mdflow-parameters` があります。Claude Code では両方を `~/.claude/skills/` に、Codex では `~/.agents/skills/` にコピーします。構造予測とドッキングは別 skill の `pairzyme` が扱います。MCP サーバと各 skill のファイルは [agent skill と MCP](docs/agents.ja.md) を参照してください。
+`skills/` には、`mdflow` skill と、tleap が扱えないリガンド・補因子・修飾残基のための補助の `mdflow-parameters` があります。Claude Code では両方を `~/.claude/skills/` に、Codex では `~/.agents/skills/` にコピーします。構造予測とドッキングは別 skill の `pairzyme` が扱います。MCP サーバと各 skill のファイルは [agent skill と MCP](docs/agents.ja.md) を参照してください。
 
 ## ライセンス
 

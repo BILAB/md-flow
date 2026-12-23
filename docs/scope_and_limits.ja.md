@@ -6,7 +6,7 @@
 
 本パッケージは **AMBER 系力場**（タンパク質は `ff19SB`、リガンドはデフォルトで `GAFF2` / ABCG2、水は `OPC`）を対象とし、`pmemd`、`sander`、OpenMM のいずれかで MD を実行して `MMPBSA.py` で解析します。GROMACS と CHARMM は代替の MD エンジンとしては意図的に組み込んでいません。MM/PBSA はもともと AMBER に備わっている手法であり、独自の入力を要するエンジンを追加すると、テンプレート・拘束・トポロジーの管理対象が倍増する割に得られる利点が小さいためです。別のツールで AMBER 力場を用いて構築した系は、[`input.parm7`](imported_systems.ja.md) で指定します。
 
-必要に応じて RESP や AM1-BCC も使用できます。GAFF2/RESP とするか、`forcefield.general: gaff` を指定して、文書に記載した GAFF/AM1-BCC の組み合わせを使用してください。各モデルの電荷・原子タイプ・結合パラメータは、組にしたまま使用します。RESP の HF/ESP 計算を PySCF で行い、続けて AmberTools の `resp` で処理することも可能ですが、バックエンド間の同等性を主張するには、事前に表面の格子点をそろえて出力を検証する必要があります。準備の手順は `skills/md-flow/forcefield_setup.md` を参照してください。
+必要に応じて RESP や AM1-BCC も使用できます。GAFF2/RESP とするか、`forcefield.general: gaff` を指定して、文書に記載した GAFF/AM1-BCC の組み合わせを使用してください。各モデルの電荷・原子タイプ・結合パラメータは、組にしたまま使用します。RESP の HF/ESP 計算を PySCF で行い、続けて AmberTools の `resp` で処理することも可能ですが、バックエンド間の同等性を主張するには、事前に表面の格子点をそろえて出力を検証する必要があります。準備の手順は `skills/mdflow/forcefield_setup.md` を参照してください。
 
 別の構成が必要な場合：
 

@@ -17,7 +17,7 @@ slow and not recommended except for tests and small systems.
 ## OpenMM installation
 
 **OpenMM** runs the same stages with `md.engine: openmm` (see
-[engine selection](#engine-selection) and `skills/md-flow/engines.md`):
+[engine selection](#engine-selection) and `skills/mdflow/engines.md`):
 
 ```bash
 conda install -c conda-forge openmm       # or: pip install -e '.[openmm]'
@@ -75,7 +75,7 @@ export GMX=/path/to/gromacs/bin/gmx   # optional: another gmx
 `md.openmm` picks the platform (`auto`: CUDA, then OpenCL, then CPU), precision,
 GPU and the nonbonded implementation (`openmm` or NVIDIA `cupotential`). What maps
 to what, the differences from pmemd, and cuPotential's requirements are in
-[`skills/md-flow/engines.md`](../skills/md-flow/engines.md).
+[`skills/mdflow/engines.md`](../skills/mdflow/engines.md).
 
 A missing binary is an error (for pmemd, one that says where to get it).
 `minimize` runs `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` on CPU (`sander.MPI`, or
