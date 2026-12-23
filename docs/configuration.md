@@ -20,12 +20,15 @@ hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own prof
 If the ligand has the chain ID of the protein, as in most deposited structures,
 give `ligand_mask` in place of the chains: `mmpbsa: { ligand_mask: ":LIG" }`
 selects the ligand by its residue name, and everything else is the receptor.
+For mmCIF input, use the full chain IDs in `receptor_chains` and `ligand_chains`.
 
 ## water models other than OPC
 
 A `forcefield.water` other than `opc` also needs `water_box`, `water_frcmod`, and
 `ions_frcmod` (TIP3P: `TIP3PBOX`, `frcmod.tip3p`, `frcmod.ionsjc_tip3p`); mdflow stops at
 load time otherwise, since the box and the ion parameters would still be OPC's.
+The final topology and restart retain the box and atom positions used by GROMACS
+to add ions. The salt pair count is rounded to the nearest integer for that volume.
 
 ## solute structure in `input.pdb`
 
@@ -40,6 +43,8 @@ the water behind them but keeps the input order of everything else. A salt ion
 (`NA`, `CL`, `K`) listed before a ligand in the input would therefore sit inside
 the mask and push the ligand out of it, so `equilibrate` stops with an error
 naming that residue; list such ions after the ligand, or drop them.
+For mmCIF input, `a_top/residue_map.json` maps each original solute chain,
+residue number and insertion code to its LEaP and final topology indices.
 
 Check it once per system — the stage prints the mask it derived, `c_eq/md1.in`
 records what was used, and the equilibration gate compares the two:
@@ -73,6 +78,11 @@ restraints:
 Both forms go into the same `disang.rst` and are applied by `minimize`,
 `equilibrate`, `rest_pr`, and `pre_pr` (and by `production` with
 `md.production.restraints: true`).
+
+Write `:INDEX@ATOM` to select a topology residue. For mmCIF, a chain prefix
+also allows the original residue number and insertion code, as in
+`AA:10001A@SG`. If the number could identify two residues, write
+`AA:~42@SG` to require the mmCIF number or use `:INDEX@ATOM`.
 
 **Do not encode an angle as a 1–3 distance.** The law-of-cosines conversion has to
 assume fixed lengths for the two angle-defining legs, so the angle window drifts with the

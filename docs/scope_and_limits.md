@@ -81,8 +81,9 @@ What can still stop or mislead a run, and what to do about it.
   `--force` on `mmpbsa` replaces the previous results without archiving them.
   A `prepare` killed with SIGKILL leaves
   `a_top/.prepare.lock`; the next run waits 2 h, then reports the lock path.
-- **Spaces or shell characters** (`$(`) in the work directory, the gmx path, or a custom file
-  name break the submit script, the cpptraj input, and LEaP.
+- **Spaces or shell characters** (`$(`) can break the submit script, the
+  equilibration gate's cpptraj input, and LEaP. Production trajectory
+  concatenation accepts spaces in paths.
 - **Salt ions count as solvent wherever they are.** The default masks cover the monovalent ions
   (Na⁺, K⁺, Li⁺, Rb⁺, Cs⁺, Cl⁻, Br⁻, F⁻, I⁻) by residue name, so an ion of that kind bound in the
   protein is moved with the solvent in the first minimization and stripped for MM/PBSA. To keep it

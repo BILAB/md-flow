@@ -5,8 +5,10 @@ Cofactor-agnostic: solvent residue names are filtered against
 """
 from __future__ import annotations
 
+import json
 import os
 import re
+import string
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +20,7 @@ from .defaults import DEFAULT_SOLVENT_RESNAMES
 SOLVENT_DEFAULT: Set[str] = set(DEFAULT_SOLVENT_RESNAMES)
 WATER_NAMES: Set[str] = {"WAT", "HOH", "SOL", "TIP", "TIP3", "TIP3P", "H2O"}
 SALT_NAMES: Set[str] = SOLVENT_DEFAULT - WATER_NAMES
+CIF_SUFFIXES = {".cif", ".mmcif"}
 
 
 # -----------------------------------------------------------------------------
@@ -222,12 +225,32 @@ def check_solute_prefix(parm_path: str | Path, n_solute: int) -> None:
             f"the input structure, or drop them, so that the mask covers exactly the solute")
 
 
-def cif_to_pdb(cif_path: str | Path, pdb_path: str | Path) -> None:
+def cif_to_pdb(cif_path: str | Path, pdb_path: str | Path, *, for_leap: bool = False):
     """Convert CIF → PDB via gemmi. Falls back to Bio.PDB if gemmi missing."""
     try:
         import gemmi  # type: ignore
         st = gemmi.read_structure(str(cif_path))
         st.setup_entities()
+        if for_leap:
+            while len(st) > 1:
+                del st[-1]
+            aliases = string.ascii_uppercase + string.ascii_lowercase + string.digits
+            if len(st[0]) > len(aliases):
+                raise ValueError(f"input.pdb has more than {len(aliases)} mmCIF chains. "
+                                 "Use input.parm7 with a prepared topology and input.rst7.")
+            source_keys = {}
+            for alias, chain in zip(aliases, st[0]):
+                if len(chain) > 9999:
+                    raise ValueError(f"input.pdb chain {chain.name!r} has more than 9999 residues. "
+                                     "Use input.parm7 with a prepared topology and input.rst7.")
+                for index, residue in enumerate(chain, 1):
+                    source_keys[alias, index, ""] = (chain.name, residue.seqid.num,
+                                                     residue.seqid.icode.strip())
+                    residue.seqid = gemmi.SeqId(index, " ")
+                chain.name = alias
+            st.connections.clear()
+            st.write_pdb(str(pdb_path))
+            return source_keys
         st.write_pdb(str(pdb_path))
     except ImportError:
         from Bio.PDB import MMCIFParser, PDBIO
@@ -246,6 +269,7 @@ def parse_reference_solute_and_ter(
     ref_lines: List[str],
     solvent_set: Set[str],
     sequence_source: str | Path | None = None,
+    source_keys: dict | None = None,
 ) -> Tuple[List[RefResidue], Set[int]]:
     """Walk the reference PDB; collect non-solvent residues and the index after
     which a TER must appear. Author numbering alone cannot establish a break."""
@@ -297,8 +321,12 @@ def parse_reference_solute_and_ter(
                     key = (chain.name, residue.seqid.num, residue.seqid.icode.strip(), residue.name)
                     positions[key] = (residue.subchain, residue.label_seq)
 
-    def position(residue):
+    def source_key(residue):
         key = (residue.chain.strip(), _to_int(residue.resseq), residue.icode.strip())
+        return source_keys[key] if source_keys is not None else key
+
+    def position(residue):
+        key = source_key(residue)
         name = residue.resname_field.strip()
         found = positions.get((*key, name))
         if found is None and name == "CYX":
@@ -318,9 +346,10 @@ def parse_reference_solute_and_ter(
             if pa[0] != pb[0] or pb[1] != pa[1] + 1:
                 ter_after.add(i)
         else:
-            ia, ib = _to_int(a.resseq), _to_int(b.resseq)
+            chain, ia, _ = source_key(a)
+            _, ib, _ = source_key(b)
             if ia is not None and ib is not None and (ib - ia) > 1:
-                raise ValueError(f"Ambiguous author-number gap {a.chain}:{ia}..{ib}: "
+                raise ValueError(f"Ambiguous author-number gap {chain}:{ia}..{ib}: "
                                  "provide source polymer sequence metadata or an explicit TER; "
                                  "a numbering gap alone does not establish a peptide break")
 
@@ -364,7 +393,7 @@ def insert_ter_against_reference(
     in_pdb: str | Path,
     out_pdb: str | Path,
     solvent_set: Optional[Set[str]] = None,
-    *, sequence_source: str | Path | None = None,
+    *, sequence_source: str | Path | None = None, source_keys: dict | None = None,
 ) -> Dict[str, int]:
     """Patch `in_pdb` so TER records and chain-IDs follow `ref_pdb` (which has
     correct chain assignment but may have lost TER through a tleap roundtrip).
@@ -375,7 +404,8 @@ def insert_ter_against_reference(
     ref_lines = Path(ref_pdb).read_text(encoding="utf-8", errors="replace").splitlines(True)
     tgt_lines = Path(in_pdb).read_text(encoding="utf-8", errors="replace").splitlines(True)
 
-    ref_solute, ref_ter_after = parse_reference_solute_and_ter(ref_lines, solvent_set, sequence_source)
+    ref_solute, ref_ter_after = parse_reference_solute_and_ter(
+        ref_lines, solvent_set, sequence_source, source_keys)
     line_to_solute_idx, tgt_n = _assign_target_solute_indices(tgt_lines, solvent_set)
 
     if not ref_solute:
@@ -443,11 +473,23 @@ def insert_ter_against_reference(
 def input_solute_residues(structure_path: str | Path) -> list[dict]:
     """Solute identities in LEaP input order (PDB order, or prepare's CIF conversion)."""
     path = Path(structure_path)
-    if path.suffix.lower() in {".cif", ".mmcif"}:
+    if path.suffix.lower() in CIF_SUFFIXES:
         import gemmi
-        lines = gemmi.read_structure(str(path)).make_pdb_string().splitlines()
-    else:
-        lines = path.read_text(errors="replace").splitlines()
+        structure = gemmi.read_structure(str(path))
+        residues = []
+        index = 0
+        if len(structure):
+            for chain in structure[0]:
+                for residue in chain:
+                    index += 1
+                    atoms = sorted({atom.name for atom in residue})
+                    if not is_solvent(residue.name, n_atoms=len(atoms)):
+                        number, icode = residue.seqid.num, residue.seqid.icode.strip()
+                        residues.append({"chain": chain.name, "name": residue.name, "atoms": atoms,
+                                         "number": f"{number}{icode}", "residue_number": number,
+                                         "insertion_code": icode, "leap_index": index})
+        return residues
+    lines = path.read_text(errors="replace").splitlines()
     residues = []
     previous = None
     for line, solvent in zip(lines, _solvent_lines(lines)):
@@ -475,7 +517,13 @@ def topology_residue_sources(topology, reference: str | Path) -> dict[int, dict]
     LEaP moves crystal waters and appends bulk solvent/ions, while preserving
     solute order. Solvent chain prefixes cannot be recovered by that rule.
     """
-    source = input_solute_residues(reference)
+    reference = Path(reference)
+    mapping = reference.with_name("residue_map.json")
+    if (reference.name == "complex.cif" and mapping.is_file()
+            and Path(getattr(topology, "name", "")).resolve() == reference.with_name("complex.parm7").resolve()):
+        source = json.loads(mapping.read_text())
+    else:
+        source = input_solute_residues(reference)
     final = [r for r in topology.residues if not is_solvent(r.name, n_atoms=len(r.atoms))]
     if len(source) != len(final):
         raise ValueError("Input/topology solute residue count differs; cannot map chain identities")
@@ -485,11 +533,16 @@ def topology_residue_sources(topology, reference: str | Path) -> dict[int, dict]
         # LEaP can supply hydrogens and terminal atoms, but cannot remove or
         # rename input heavy atoms without invalidating this correspondence.
         heavy = {name for name in original["atoms"] if not name.lstrip("0123456789").startswith("H")}
-        compatible = original["name"] == residue.name or (
-            original["name"] == "HIS" and residue.name in {"HID", "HIE", "HIP"})
+        compatible = (original["name"] == residue.name
+                      or original["name"] == "HIS" and residue.name in {"HID", "HIE", "HIP"}
+                      or original["name"] == "CYS" and residue.name == "CYX")
         if not compatible or not heavy.issubset(names):
-            raise ValueError(f"Input/topology residue identity differs at {residue.idx + 1}; "
-                             "cannot map chain identities")
+            raise ValueError(f"input.pdb residue {original['chain']}:{original['number']} "
+                             f"does not match topology residue {residue.idx + 1}. "
+                             "Run mdflow prepare again with the matching input structure.")
+        if original.get("topology_index", residue.idx + 1) != residue.idx + 1:
+            raise ValueError("input.pdb residue map differs from the topology. "
+                             "Run mdflow prepare again with the matching input structure.")
         sources[residue.idx + 1] = original
     return sources
 
@@ -534,7 +587,8 @@ def derive_mmpbsa_masks(
     their chain: a residue name, or CHAIN:NUMBER for one residue of the input.
     A water or salt ion that the strip mask spares by number joins the receptor.
     """
-    residues = input_solute_residues(structure_path)
+    sources = topology_residue_sources(topology, structure_path) if topology is not None else None
+    residues = sources.values() if sources is not None else input_solute_residues(structure_path)
     counts = OrderedDict()
     for residue in residues:
         counts[residue["chain"]] = counts.get(residue["chain"], 0) + 1
@@ -567,7 +621,6 @@ def derive_mmpbsa_masks(
         layout = [(i, r["chain"], r["name"], r["number"]) for i, r in enumerate(residues, 1)]
     else:
         from parmed.amber.mask import AmberMask
-        sources = topology_residue_sources(topology, structure_path)
         strip_mask = strip_mask or ":WAT,HOH,Na+,Cl-"
         stripped = AmberMask(topology, strip_mask).Selection()
         spared = excluded_by_number(strip_mask)

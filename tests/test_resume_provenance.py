@@ -352,11 +352,14 @@ def test_forced_prepare_failure_blocks_next_run_and_preserves_previous_outputs(t
         (a_top / name).write_text("old " + name)
     old = {p.name: p.read_bytes() for p in a_top.iterdir()}
     fake = types.ModuleType("parmed")
-    fake.load_file = lambda *a: types.SimpleNamespace(save=lambda name, **k: Path(name).write_text("new"))
+    fake.load_file = lambda *a: types.SimpleNamespace(
+        save=lambda name, **k: Path(name).write_text("new"),
+        box=[25.0, 25.0, 25.0, 90.0, 90.0, 90.0], coordinates=[[0, 0, 0]], residues=[])
     monkeypatch.setitem(__import__("sys").modules, "parmed", fake)
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setattr(topology, "_gmx_exec", lambda: "gmx")
     monkeypatch.setattr(topology, "_check_final_topology", lambda *a, **k: {"atoms": 1})
+    monkeypatch.setattr(topology, "_read_restart", lambda path: types.SimpleNamespace(write=lambda name: None))
 
     def leap(script, cwd):
         if stop == "build":

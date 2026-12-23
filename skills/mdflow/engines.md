@@ -66,8 +66,9 @@ Differences to know:
 - **Barostat.** OpenMM's Monte Carlo barostat scales molecule centres; positional
   restraint references are not scaled with the box.
 - **`PRESS` is printed as 0.0** in the `.out`; density and volume are real.
-- **Restraint traces** are minimum-image distances (orthorhombic boxes) and
-  angles in degrees; the first column is the step number.
+- **Restraint traces** use the same three box vectors and periodic imaging
+  as the restraint forces. They report distances in Å and angles in degrees.
+  The first column is the step number.
 - **The minimiser** is L-BFGS rather than pmemd's steepest descent then
   conjugate gradient (`ntmin=1`, `ncyc`), so `min_summary.json` reports the same
   fields from a different algorithm.

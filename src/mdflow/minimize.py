@@ -136,8 +136,9 @@ def run_minimize(cfg: Dict, workdir: Path, parm: Path, rst: Path,
         print(f"[mdflow] min1: kept, although it ran with bellymask {plain_mask!r} and held the rest of the "
               f"solvent still (now {s1['bellymask']!r})", flush=True, file=sys.stderr)
         inputs["min1"] = earlier
+    engine_name = cfg["md"].get("engine", "pmemd")
+    check_dependencies(b_min, stems[:n_done], parm, rst, stage="minimize", engine_name=engine_name)
     check_reuse(b_min, stems[:n_done], inputs, aux, stage="minimize")
-    check_dependencies(b_min, stems[:n_done], parm, rst, stage="minimize")
     for name, text in aux.items():
         render.atomic_write_text(b_min / name, text)
 
@@ -145,18 +146,23 @@ def run_minimize(cfg: Dict, workdir: Path, parm: Path, rst: Path,
     pm = _pmemd_mpi(cfg) if n_done < 2 else []
     for i in range(n_done, 2):
         stem = stems[i]
-        coords = str(rst) if stem == "min1" else "min1.rst7"
+        start = rst if stem == "min1" else b_min / "min1.rst7"
+        coords = start
+        if has_rst and engine_name != "openmm":
+            coords, _ = rlib.image_amber_restraints(parm, start, inputs[stem], b_min, stem)
+        coords_arg = "min1.rst7" if stem == "min2" and coords == start else str(coords)
         render.atomic_write_text(b_min / f"{stem}.in", inputs[stem])
-        _run(pm + ["-O", "-i", f"{stem}.in", "-o", f"{stem}.out",
-                   "-p", str(parm), "-c", coords,
-                   "-r", f"{stem}.rst7", "-inf", f"{stem}.info"], cwd=b_min)
+        cmd = pm + ["-O", "-i", f"{stem}.in", "-o", f"{stem}.out",
+                    "-p", str(parm), "-c", coords_arg,
+                    "-r", f"{stem}.rst7", "-inf", f"{stem}.info"]
+        _run(cmd, cwd=b_min)
         if not stage_finished(b_min, stem):
             raise RuntimeError(f"{stem}: the MD engine exited 0 but {stem}.out has no final timing "
                                f"block or {stem}.rst7 is empty")
-        record_run(b_min, stem, pm + ["-i", f"{stem}.in", "-c", coords],
+        record_run(b_min, stem, cmd,
                    {"in": b_min / f"{stem}.in", "parm7": Path(parm),
-                    "start": Path(coords) if stem == "min1" else b_min / "min1.rst7",
-                    "rst7": b_min / f"{stem}.rst7", **{n: b_min / n for n in aux}})
+                    "start": start, **({"imaged_start": coords} if coords != start else {}),
+                    "rst7": b_min / f"{stem}.rst7", **{n: b_min / n for n in aux}}, engine_name=engine_name)
 
     _report(b_min, {"min1": s1["maxcyc"], "min2": s2["maxcyc"]})
     if n_done == 2 and (b_min / "min2.pdb").is_file():

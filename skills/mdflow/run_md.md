@@ -185,7 +185,9 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   any MD stage directory, and refuses to build on finished stages whose `.in` or
   `disang.rst` differ from what the current `system.yaml` renders. Every reused segment's
   latest `run_record.jsonl` entry must also match the current topology and its predecessor
-  restart hashes, including prerequisites before `--from`. Missing or changed proof
+  restart hashes, including prerequisites before `--from`. It must also match the selected
+  `md.engine`. Use a new output directory to change engines or restore the recorded engine
+  to reuse the results. Missing or changed proof
   stops with a stage-specific forced-rerun command;
   `mdflow run -c system.yaml --from STAGE --to STAGE --force` redoes that stage from its start (a bare `--force`
   redoes every stage from prepare, for every replica). Before changing outputs, forced
@@ -193,11 +195,11 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   `.recompute_incomplete.json`. An interrupted recomputation requires that stage's
   `--force` rerun; the marker clears only after native outputs and any production
   concatenation pass validation.
-- **a stage with NMR restraints saves with `iwrap=0`.** sander computes a restraint distance from
-  the raw coordinates, with no minimum image, so a restart in which the restrained molecules
-  were saved in different periodic images would pull them across the box. The eq stages,
-  rest_pr, pre_pr and a production with `restraints: true` therefore do not wrap what they
-  write; a stage without NMR restraints keeps `iwrap=1`. Image such a trajectory with
+- **Periodic images in restrained segments.** Before sander or pmemd starts,
+  mdflow makes molecules whole and moves restrained atoms into compatible periodic images.
+  When atoms move, the imaged restart is recorded in `run_record.jsonl`.
+  Dynamics with NMR restraints write unwrapped coordinates (`iwrap=0`).
+  Image such a trajectory with
   `autoimage` before you analyse it (`distance_restraints.md`).
 - **a restraint that is applied is not a window that is held.** Measure the
   geometry from the trajectory; see `distance_restraints.md`.

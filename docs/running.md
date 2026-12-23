@@ -52,6 +52,9 @@ restraints, plus recorded topology and predecessor-restart hashes that match
 the current files. Missing provenance or a mismatch stops with a stage-specific
 rerun instruction. Stages before `--from` must be finished and pass the same
 hash check; their inputs are compared only when the stage itself is run.
+Every reused segment must have run with the selected `md.engine`. Use a new
+output directory to change engines. Restore the recorded engine to reuse the results.
+Production trajectory concatenation accepts paths that contain spaces.
 Use `mdflow run -c system.yaml --from STAGE --to STAGE --force` to redo one stage; a bare
 `--force` redoes every stage from prepare for every replica. Forced runs save
 old outputs separately and leave an incomplete marker until successful

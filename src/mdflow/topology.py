@@ -101,7 +101,8 @@ def salt_ion(name: str, sign: int) -> Tuple[str, str, str]:
     return (key, *SALT_IONS[key][1:])
 
 
-def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 0) -> Dict:
+def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 0,
+                          *, box=None, initial_ions=(0, 0)) -> Dict:
     """Read the finished topology back and fail on what a silently skipped step
     leaves behind: an empty file, a non-neutral system, no salt ions, a declared
     disulfide that is missing or bonds two distant sulfur atoms."""
@@ -109,22 +110,30 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
         raise RuntimeError(f"{parm} is missing or empty after the final tleap")
     _evict_amber_parmed()
     import parmed as pmd  # type: ignore
+    import numpy as np
+    from parmed.geometry import box_lengths_and_angles_to_vectors
+
     top = pmd.load_file(str(parm), str(rst))
+    if box is not None:
+        for path, actual in ((parm, pmd.load_file(str(parm)).box), (rst, _read_restart(rst).box)):
+            if actual is None or not np.allclose(actual, box, rtol=0, atol=1e-6):
+                raise RuntimeError(f"{path.name}: box differs from the GROMACS ion placement box")
     charge = sum(a.charge for a in top.atoms)
     names = [r.name for r in top.residues]
+    single_atoms = [r.name for r in top.residues if len(r.atoms) == 1]
     pos, neg = (salt_ion(cfg["solvent"][k], q)[1] for k, q in (("ion_pos", 1), ("ion_neg", -1)))
-    a, b, c = top.box[:3]
+    vectors = box_lengths_and_angles_to_vectors(*top.box).value_in_unit(pmd.unit.angstrom)
+    volume = abs(np.linalg.det(vectors))
     mass = sum(at.mass for at in top.atoms)
     summary = {
         "atoms": len(top.atoms), "residues": len(top.residues),
         "net_charge": round(float(charge), 4),
-        "box_A": [round(float(a), 3), round(float(b), 3), round(float(c), 3)],
-        "density_g_cm3": round(float(mass / 6.02214076e23 / (a * b * c * 1e-24)), 4),
-        pos: names.count(pos), neg: names.count(neg), "WAT": names.count("WAT"),
+        "box_A": [round(float(x), 3) for x in top.box[:3]],
+        "density_g_cm3": round(float(mass / (6.02214076e-1 * volume)), 4),
+        pos: single_atoms.count(pos), neg: single_atoms.count(neg), "WAT": names.count("WAT"),
     }
     if n_disulfides:
         ss = [b for b in top.bonds if b.atom1.name == b.atom2.name == "SG"]
-        import numpy as np
         xyz = np.asarray(top.coordinates)
         lengths = [float(np.linalg.norm(xyz[b.atom1.idx] - xyz[b.atom2.idx])) for b in ss]
         summary["disulfides"] = len(ss)
@@ -138,13 +147,12 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
         raise RuntimeError(f"final topology is not neutral (net charge {charge:.4f}); "
                            f"genion -neutral did not take effect, or the charges of a "
                            f"custom residue do not sum to an integer")
-    pairs = a * b * c * cfg["solvent"]["ion_concentration"] * 6.02214076e-4
-    if summary[pos] + summary[neg] == 0 and 0 < pairs < 1:
-        print(f"[mdflow] prepare: no salt ion was added: {cfg['solvent']['ion_concentration']} M is "
-              f"{pairs:.2f} ion pairs in this box, and the solute is neutral", flush=True, file=sys.stderr)
-    elif summary[pos] + summary[neg] == 0 and pairs > 0:
-        raise RuntimeError(f"no {pos}/{neg} ions in the final topology although "
-                           f"ion_concentration = {cfg['solvent']['ion_concentration']}")
+    salt = cfg["solvent"]["ion_concentration"]
+    expected_pairs = int(volume * salt * 6.02214076e-4 + 0.5)
+    pairs = min(summary[pos] - initial_ions[0], summary[neg] - initial_ions[1])
+    if pairs != expected_pairs:
+        raise RuntimeError(f"solvent.ion_concentration: {salt} M requires {expected_pairs} "
+                           f"added {pos}/{neg} pairs in this box. The topology has {pairs}")
     return summary
 
 
@@ -206,6 +214,19 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def prepared_reference(directory: Path) -> Path:
+    """Original structure for source residue identities, including older builds."""
+    cif = directory / "complex.cif"
+    summary = directory / "prepare_summary.json"
+    if (directory / "residue_map.json").is_file():
+        return cif
+    if cif.is_file() and summary.is_file():
+        original_hash = json.loads(summary.read_text()).get("built_from", {}).get("input_sha256")
+        if original_hash == _sha256(cif):
+            return cif
+    return directory / "complex_orig.pdb"
 
 
 def prepare_fingerprint(cfg: Dict) -> Dict:
@@ -293,16 +314,37 @@ def _parm7_flags(parm: Path) -> set:
     return flags
 
 
-def _restart_info(path: Path) -> Dict:
-    """Atom count, box and whether velocities are present, for an ASCII or NetCDF restart."""
+def _read_restart(path: Path):
     _evict_amber_parmed()
     from parmed.amber import Rst7  # type: ignore
     try:
-        rst = Rst7.open(str(path))
+        return Rst7.open(str(path))
     except Exception as exc:
         raise ValueError(f"{path}: not an AMBER restart or coordinate file ({exc})") from exc
+
+
+def _restart_info(path: Path) -> Dict:
+    """Atom count, box and whether velocities are present, for an ASCII or NetCDF restart."""
+    rst = _read_restart(path)
     return {"atoms": int(rst.natom), "velocities": bool(rst.hasvels),
             "box": [float(x) for x in rst.box] if rst.hasbox else None}
+
+
+def _same_restart_state(a, b) -> bool:
+    import numpy as np
+
+    if a.natom != b.natom or a.hasbox != b.hasbox or not b.hasvels:
+        return False
+
+    def ascii_restart(restart):
+        with open(restart.filename, "rb") as stream:
+            return not stream.read(4).startswith((b"CDF", b"\x89HDF"))
+
+    # ASCII restarts store coordinates, box and scaled velocities to seven decimals.
+    precision = 5.00001e-8 if ascii_restart(a) != ascii_restart(b) else 0.0
+    return (np.allclose(a.coordinates, b.coordinates, atol=precision, rtol=0)
+            and np.allclose(a.velocities, b.velocities, atol=precision * 20.455, rtol=0)
+            and (not a.hasbox or np.allclose(a.box, b.box, atol=precision, rtol=0)))
 
 
 def draws_velocities(cfg: Dict, rst: Path, stage: str) -> bool:
@@ -331,7 +373,8 @@ def draws_velocities(cfg: Dict, rst: Path, stage: str) -> bool:
         files = input_files(cfg, "rst7")
         if Path(rst).resolve() not in files:
             files = [input_coordinates(Path(rst).parent, r) for r in range(1, n + 1)]
-        same = [_sha256(p) for p in files if p.is_file()].count(_sha256(rst))
+        state = _read_restart(rst)
+        same = sum(_same_restart_state(state, _read_restart(p)) for p in files if p.is_file())
         if same > 1:
             raise ValueError(
                 f"{rst} holds velocities and is listed {same} times in input.rst7, so those replicas "
@@ -541,32 +584,39 @@ def _leap_input(pdb_path: Path, ss_bonds: List[Tuple[int, int]]) -> str:
     return dst.name
 
 
-def _apply_disulfides(pdb_path: Path, disulfides: List[Tuple[ResKey, ResKey]]) -> List[Tuple[int, int]]:
+def _apply_disulfides(pdb_path: Path, disulfides: List[Tuple[ResKey, ResKey]],
+                      source_keys: Dict[ResKey, ResKey] | None = None) -> List[Tuple[int, int]]:
     """Rename the bonded Cys of `pdb_path` to CYX (dropping HG) and return each pair as the
     1-based residue indices tleap gives the solute when it loads this file."""
     if not disulfides:
         return []
     wanted = {k for pair in disulfides for k in pair}
-    found, out = set(), []
+    found, other_names, out = set(), {}, []
     for line in pdb_path.read_text().splitlines(keepends=True):
         if line.startswith(("ATOM  ", "HETATM")):
             key = _res_key_of_field(line[17:27])
+            if source_keys is not None:
+                key = source_keys[key]
             if key in wanted:
-                found.add(key)
                 if line[17:20] not in ("CYS", "CYX"):
-                    raise ValueError(f"{pdb_path}: disulfide residue {key} is {line[17:20]}, not Cys")
-                if line[12:16].strip() == "HG":
-                    continue
-                line = line[:17] + "CYX" + line[20:]
+                    other_names[key] = line[17:20]
+                else:
+                    found.add(key)
+                    if line[12:16].strip() == "HG":
+                        continue
+                    line = line[:17] + "CYX" + line[20:]
         out.append(line)
     missing = sorted(wanted - found)
     if missing:
+        if missing[0] in other_names:
+            raise ValueError(f"input.pdb disulfide residue {missing[0]} is {other_names[missing[0]]}, not Cys")
         raise ValueError(f"{pdb_path}: disulfide residue(s) {missing} not found in the structure")
     pdb_path.write_text("".join(out))
-    return _disulfide_indices(pdb_path, disulfides)
+    return _disulfide_indices(pdb_path, disulfides, source_keys)
 
 
-def _disulfide_indices(pdb_path: Path, disulfides: List[Tuple[ResKey, ResKey]]) -> List[Tuple[int, int]]:
+def _disulfide_indices(pdb_path: Path, disulfides: List[Tuple[ResKey, ResKey]],
+                       source_keys: Dict[ResKey, ResKey] | None = None) -> List[Tuple[int, int]]:
     """Each pair as the 1-based indices of its CYX residues in this file, counted as `_leap_input` does."""
     if not disulfides:
         return []
@@ -577,7 +627,12 @@ def _disulfide_indices(pdb_path: Path, disulfides: List[Tuple[ResKey, ResKey]]) 
             prev = line[17:27]
             n += 1
             if line[17:20] == "CYX":
-                index.setdefault(_res_key_of_field(prev), n)
+                key = _res_key_of_field(prev)
+                key = source_keys.get(key, key) if source_keys is not None else key
+                if key in index and any(key in pair for pair in disulfides):
+                    raise ValueError(f"input.pdb disulfide residue {key} is ambiguous. "
+                                     "Use distinct residue numbers or insertion codes.")
+                index[key] = n
     missing = sorted({k for pair in disulfides for k in pair} - set(index))
     if missing:
         raise RuntimeError(f"{pdb_path}: the disulfide residue(s) {missing} are not in this file as CYX")
@@ -615,9 +670,11 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
 
     canonical_cif = a_top / "complex.cif"
     canonical_pdb = a_top / "complex.pdb"
-    if src.suffix.lower() in (".cif", ".mmcif"):
-        shutil.copy2(src, canonical_cif)
-        pdblib.cif_to_pdb(canonical_cif, canonical_pdb)
+    source_keys = None
+    if src.suffix.lower() in pdblib.CIF_SUFFIXES:
+        if src.resolve() != canonical_cif.resolve():
+            shutil.copy2(src, canonical_cif)
+        source_keys = pdblib.cif_to_pdb(canonical_cif, canonical_pdb, for_leap=True)
     else:
         shutil.copy2(src, canonical_pdb)
         # write a placeholder CIF for downstream chain-counting
@@ -631,15 +688,15 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
             shutil.copy2(canonical_pdb, canonical_cif)
 
     # 0b. Cys of the declared disulfides -> CYX; tleap bonds them by residue index (step 4, 9)
-    ss_bonds = _apply_disulfides(canonical_pdb, disulfides)
+    ss_bonds = _apply_disulfides(canonical_pdb, disulfides, source_keys)
 
     # 1. snapshot original solute layout for TER reinsertion
-    original_pdb = a_top / "complex_orig.pdb"
+    original_pdb = a_top / ("leap_source.pdb" if source_keys is not None else "complex_orig.pdb")
     shutil.copy2(canonical_pdb, original_pdb)
 
     # 2. first TER pass — fix any tleap-friendly TER placements
     pdblib.insert_ter_against_reference(original_pdb, canonical_pdb, canonical_pdb,
-                                       sequence_source=src)
+                                       sequence_source=src, source_keys=source_keys)
 
     # 3. copy custom force-field files into a_top
     ff = cfg["forcefield"]
@@ -705,6 +762,7 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
           "-p", "solvated.top", "-neutral", "-conc", str(salt),
           "-pname", pname, "-nname", nname,
           "-seed", "1"], cwd=a_top, input_str="SOL\n")
+    ion_box = pmd.load_file(str(a_top / "ionized.gro")).box
     _run([gmx, "editconf", "-f", "ionized.gro", "-o", "ionized.pdb"], cwd=a_top)
 
     # 7. AMBER-friendly atom & residue names: NA/Na → Na+, CL/Cl → Cl-,
@@ -719,20 +777,31 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     # counts is gone: Bio.PDB merges a chain's hetero residues listed after another
     # chain into that chain, which moved the count boundary into the next chain.
     pdblib.insert_ter_against_reference(original_pdb, a_top / "ionized.pdb",
-                                        a_top / "ionized.pdb", sequence_source=src)
+                                        a_top / "ionized.pdb", sequence_source=src, source_keys=source_keys)
 
     # 9. second tleap, no solvateBox (just rebuild box); outputs are checked
     # before they take the complex.* names the pipeline keys on. Water between two
     # chains of the input now follows the solute, so the Cys have new indices.
-    ss_bonds = _disulfide_indices(a_top / "ionized.pdb", disulfides)
+    ss_bonds = _disulfide_indices(a_top / "ionized.pdb", disulfides, source_keys)
     leap2 = a_top / "leap2.in"
     render.render_to("leap_resolvate.in.j2", {
-        **leap_ctx, "ss_bonds": ss_bonds,
+        **leap_ctx, "ss_bonds": ss_bonds, "box_lengths": ion_box[:3],
         "pdb_in": _leap_input(a_top / "ionized.pdb", ss_bonds), "parm_out": "final.parm7",
         "rst_out": "final.rst7", "pdb_out": "final.pdb"}, leap2)
     _run_tleap("leap2.in", a_top)
-    summary = _check_final_topology(a_top / "final.parm7", a_top / "final.rst7", cfg,
-                                    n_disulfides=len(ss_bonds))
+    # saveAmberParm shifts the coordinates, while savePDB keeps the input frame.
+    final_rst = a_top / "final.rst7"
+    restart = _read_restart(final_rst)
+    restart.coordinates = pmd.load_file(str(a_top / "final.pdb")).coordinates
+    restart.write(str(final_rst))
+    initial_ions = tuple(sum(r.name == name and len(r.atoms) == 1 for r in amber.residues)
+                         for _, name, _ in ions)
+    summary = _check_final_topology(a_top / "final.parm7", final_rst, cfg,
+                                    n_disulfides=len(ss_bonds), box=ion_box, initial_ions=initial_ions)
+    if source_keys is not None:
+        sources = pdblib.topology_residue_sources(pmd.load_file(str(a_top / "final.parm7")), canonical_cif)
+        mapping = [dict(residue, topology_index=index) for index, residue in sources.items()]
+        render.atomic_write_text(a_top / "residue_map.json", json.dumps(mapping, indent=2) + "\n")
     summary["built_from"] = prepare_fingerprint(cfg)
     render.atomic_write_text(a_top / "prepare_summary.json", json.dumps(summary, indent=2) + "\n")
     for ext in ("pdb", "rst7", "parm7"):        # parm7 last: its presence marks success
