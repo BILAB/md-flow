@@ -72,7 +72,7 @@ not literature-derived optimal durations. Source: `DEFAULT_SOLVENT`,
 |---|---|
 | Solvent padding and salt | `buffer_A: 10.0` Å; `ion_concentration: 0.15` M; Na⁺/Cl⁻. Geometry and solution-condition choices; use the study's conditions when different. |
 | Replicas | 3, each with independent minimization/equilibration from one topology. Three runs allow comparison between runs; they do not prove adequate sampling. |
-| Minimization | Two stages, `maxcyc: 500`, `ncyc: 100` each; initial solvent-only `ibelly: 1`, `bellymask: ':WAT,Na+,Cl-'`, followed by the full system. A clash-relief budget, not a minimum-energy convergence claim. |
+| Minimization | Two stages, `maxcyc: 500`, `ncyc: 100` each; initial solvent-only `ibelly: 1`, `bellymask: ':WAT,Na+,Cl-'` (extended by the other water and salt names of the topology), followed by the full system. A clash-relief budget, not a minimum-energy convergence claim. |
 | Integration and controls | `dt: 0.002` ps (2 fs), `cut: 10.0` Å, `gamma_ln: 2.0` ps⁻¹, `barostat: 2` (Monte Carlo). The MD templates use SHAKE for bonds involving hydrogen (`ntc=2`, `ntf=2`), Langevin temperature control (`ntt=3`), and isotropic NPT (`ntp=1`) after NVT heating. |
 | Heating | `temp_init: 100.0` K → `temp_final: 300.0` K; `nvt_steps: 100000` = 200 ps. |
 | NPT equilibration | `npt_steps: [100000, 50000, 50000, 50000, 50000, 50000, 50000]` = 200 ps + 6 × 100 ps; including heating, 1 ns total. |
@@ -131,7 +131,7 @@ Source: `DEFAULT_MMPBSA`, `src/mdflow/mmpbsa.py`, and
 |---|---|
 | Method | **`gb`**, not `pb`; `igb: 8` (GB-Neck2), `radii: mbondi3`. Amber25 §4.1, p. 67, recommends this radii/model pair. |
 | Frames | `startframe: 1`, `endframe: null` = actual last production frame, `interval: 1`. All saved production frames; no decorrelation is implied. |
-| Salt and stripping | `saltcon: 0.15` M; `strip_mask: ':WAT,Na+,Cl-'`. Confirm the receptor/substrate/cofactor partition and any retained ions. |
+| Salt and stripping | `saltcon: 0.15` M; `strip_mask: ':WAT,Na+,Cl-'` (extended likewise). Confirm the receptor/substrate/cofactor partition and any retained ions. |
 | Decomposition/output | `decomp: [2, 4]` (per-residue and pairwise); `verbose: 1`, `keep_files: 0`; template `dec_verbose=0`. |
 | PB when explicitly selected | `indi: 1.0`, `exdi: 80.0` (relative dielectric constants); `radiopt: 0`, `inp: 2`, `scale: 2.0` grid points/Å, `fillratio: 4.0`, `linit: 1000` iterations, `radii: mbondi`; `istrng` receives `saltcon` in M. |
 | Entropy | The runtime template requests no entropy calculation. Analysis parses `DELTA TOTAL`, requires an explicit entropy declaration, and rejects `entropy: included`; report separate entropy estimates separately. |

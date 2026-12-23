@@ -6,6 +6,25 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The first minimization moved nothing in a system with other solvent names.**
+  With `input.parm7` whose water and ions are named HOH, NA and CL, the default
+  mask selected no atom, every atom was fixed, and the stage passed. The default
+  masks of this stage and of MM/PBSA now cover the water and salt names found in
+  the topology. A topology without known solvent stops with an error. Masks set
+  in `system.yaml` are used as written.
+- **`solvent.ion_pos` / `ion_neg` other than Na⁺/Cl⁻** (K⁺, for example) are
+  renamed for LEaP and included in the default masks.
+- **The MCP server did not start with the MCP SDK 2.x**, which `conda-env.yml`
+  installed. It runs with 1.x and 2.x.
+- `input.trajectory` may lack frame times, as in a trajectory converted from an
+  ASCII one.
+- The submit script asks for cpptraj only if a selected stage runs it;
+  `rest_pr` and `pre_pr` do not.
+- `a_top/prepare_summary.json` records `new_velocities` as the run used it, also
+  if `input.coordinates_only` changed after `prepare`.
+
 ### Changed
 
 - Documentation: the README keeps the overview, the installation, a first run

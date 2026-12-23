@@ -82,8 +82,9 @@ What can still stop or mislead a run, and what to do about it.
   `a_top/.prepare.lock`; the next run waits 2 h, then reports the lock path.
 - **Spaces or shell characters** (`$(`) in the work directory, the gmx path, or a custom file
   name break the submit script, the cpptraj input, and LEaP.
-- **`solvent.ion_pos` / `ion_neg` other than Na⁺/Cl⁻** are not renamed or
-  masked like those default ions.
+- **Salt ions count as solvent wherever they are.** The default masks cover Na⁺, K⁺ and Cl⁻
+  by residue name, so an ion of that kind bound in the protein is moved with the solvent in
+  the first minimization and stripped for MM/PBSA. Set the masks yourself to keep it.
 - **`mdflow submit` with `site: local`** runs the whole pipeline inside the call and prints at
   the end; UGE's `-pe` goes through `extra_pbs_directives`; a profile's `mpi_np_minimize: 16`
   stays when `hpc.ncpus` is lowered.

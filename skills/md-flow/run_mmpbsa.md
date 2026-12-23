@@ -46,7 +46,7 @@ mmpbsa:
   saltcon: 0.15                     # M
   radii: mbondi3                    # required for igb=8
   decomp: [2, 4]                    # 2 = per-residue, 4 = pairwise
-  strip_mask: ":WAT,Na+,Cl-"
+  strip_mask: ":WAT,Na+,Cl-"        # the default also covers other water and salt names of the topology
   verbose: 1
   keep_files: 0
 ```
