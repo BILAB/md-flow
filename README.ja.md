@@ -79,7 +79,7 @@ MD のサブコマンドには `-c system.yaml` を指定します。`analyze` �
 
 ## agent skill
 
-`skills/` には、`md-flow` skill と、tleap が扱えないリガンド・補因子・修飾残基のための補助の `mdflow-parameters` があります。Claude Code では両方を `~/.claude/skills/` に、Codex では `~/.agents/skills/` にコピーします。構造予測とドッキングは別 skill の `enzy-rx-pair` が扱います。MCP サーバと各 skill のファイルは [agent skill と MCP](docs/agents.ja.md) を参照してください。
+`skills/` には、`md-flow` skill と、tleap が扱えないリガンド・補因子・修飾残基のための補助の `mdflow-parameters` があります。Claude Code では両方を `~/.claude/skills/` に、Codex では `~/.agents/skills/` にコピーします。構造予測とドッキングは別 skill の `pairzyme` が扱います。MCP サーバと各 skill のファイルは [agent skill と MCP](docs/agents.ja.md) を参照してください。
 
 ## ライセンス
 

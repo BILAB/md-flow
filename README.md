@@ -94,7 +94,7 @@ and `sample` and `report` read that directory with `-a`.
 `skills/` holds the `md-flow` skill and the supporting `mdflow-parameters`
 bundle for ligands, cofactors and modified residues that tleap does not know.
 Copy both into `~/.claude/skills/` for Claude Code or `~/.agents/skills/` for
-Codex. Structure prediction and docking belong to the separate `enzy-rx-pair`
+Codex. Structure prediction and docking belong to the separate `pairzyme`
 skill. [Agent skills and MCP](docs/agents.md) describes the MCP server and the
 files in each bundle.
 
