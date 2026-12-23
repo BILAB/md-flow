@@ -10,9 +10,11 @@ import sys
 from pathlib import Path
 from typing import Dict, List
 
+from . import pdb as pdblib
 from . import render
 from . import restraints as rlib
 from .completion import check_reuse, completed_prefix, stage_finished
+from .defaults import DEFAULT_MIN
 from .mdstage import (begin_recompute, check_dependencies, check_incomplete,
                       finish_recompute, record_run)
 
@@ -92,7 +94,16 @@ def run_minimize(cfg: Dict, workdir: Path, parm: Path, rst: Path,
     nmropt = 1 if has_rst else 0
     common = {"nmropt": nmropt, "disang": "disang.rst", "dumpave": "dist.dat"}
 
-    s1 = cfg["md"]["minimize"]["stage1"]
+    s1 = dict(cfg["md"]["minimize"]["stage1"])
+    if int(s1["ibelly"]) == 1:
+        # with every atom fixed, stage 1 would pass without relaxing the solvent
+        default = DEFAULT_MIN["stage1"]["bellymask"]
+        names = pdblib.topology_residue_names(parm)
+        if s1["bellymask"] == default and names and not any(map(pdblib.is_solvent, names)):
+            raise ValueError(f"{parm} has no water or salt-ion residue that mdflow knows, so the first "
+                             f"minimisation would move nothing. Set md.minimize.stage1.bellymask to the "
+                             f"solvent, or md.minimize.stage1.ibelly: 0")
+        s1["bellymask"] = pdblib.solvent_mask(names, s1["bellymask"], default)
     s2 = cfg["md"]["minimize"]["stage2"]
     inputs = {
         "min1": render.render("min1.in.j2", {

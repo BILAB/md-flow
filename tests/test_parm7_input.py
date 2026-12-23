@@ -413,20 +413,121 @@ def test_submit_script_asks_only_for_the_tools_of_the_stages_that_run(tmp_path: 
     assert "ante-MMPBSA.py not on PATH" in analysis_only
 
 
-def test_mcp_submit_script_matches_the_stages_that_run(tmp_path: Path) -> None:
+def test_restrained_stages_alone_do_not_ask_for_cpptraj(tmp_path: Path) -> None:
+    from mdflow.sites.runner import render_submit_script
+    site = {"scheduler": "local", "ngpus": 1}
+    for stage in ("rest_pr", "pre_pr"):
+        script = render_submit_script(site, tmp_path, tmp_path / "system.yaml", stages=stage, to_stage=stage)
+        assert "cpptraj not on PATH" not in script and "pmemd.cuda" in script
+    for stage in ("equilibrate", "production"):
+        script = render_submit_script(site, tmp_path, tmp_path / "system.yaml", stages=stage, to_stage=stage)
+        assert "cpptraj not on PATH" in script
+
+
+def test_default_masks_cover_the_solvent_names_of_the_topology(tmp_path: Path) -> None:
+    from mdflow.defaults import DEFAULT_MIN
+    from mdflow.pdb import solvent_mask, topology_residue_names
+    default = DEFAULT_MIN["stage1"]["bellymask"]
+
+    def mask(residues, given=default):
+        n = len(residues)
+        parm = tmp_path / "system.parm7"
+        parm.unlink(missing_ok=True)
+        assert topology_residue_names(_system(tmp_path, residues, [0.0] * n)) == residues
+        return solvent_mask(topology_residue_names(parm), given, default)
+    assert mask(["ALA", "WAT", "Na+", "Cl-"]) == default        # earlier runs keep their input files
+    assert mask(["ALA", "HOH", "NA", "CL"]) == default + ",CL,HOH,NA"
+    assert mask(["ALA", "WAT", "K+", "Cl-"]) == default + ",K+"
+    assert mask(["ALA", "HOH", "NA", "CL"], ":HOH") == ":HOH"   # a mask of the user is not changed
+    assert mask(["ALA", "LIG"]) == default                      # MM/PBSA of a dry system
+
+
+def test_minimize_moves_the_solvent_of_an_outside_topology(tmp_path: Path, monkeypatch) -> None:
+    from mdflow import pipeline
+    _system(tmp_path, ["ALA", "ALA", "LIG", "HOH", "NA", "CL"])
+    _restart(tmp_path / "system.rst7")
+    _fake_engines(monkeypatch)
+    cfg = _config(tmp_path, "replicas: 1\ninput: {parm7: system.parm7, rst7: system.rst7}\n")
+    pipeline.run_replicas(cfg, tmp_path, to_stage="minimize")
+    text = next(tmp_path.rglob("min1.in")).read_text()
+    assert "bellymask=':WAT,Na+,Cl-,CL,HOH,NA'" in text
+    dry = tmp_path / "dry"
+    dry.mkdir()
+    _system(dry, ["ALA", "LIG"], [0.0, 0.0])
+    _restart(dry / "system.rst7", natom=2)
+    cfg = _config(dry, "replicas: 1\ninput: {parm7: system.parm7, rst7: system.rst7}\n")
+    with pytest.raises(ValueError, match="would move nothing"):
+        pipeline.run_replicas(cfg, dry, to_stage="minimize")
+
+
+def test_trajectory_without_times_is_accepted_from_outside_only(tmp_path: Path) -> None:
+    from scipy.io import netcdf_file
+
+    from mdflow.completion import trajectory_summary
+    path = tmp_path / "notime.nc"
+    with netcdf_file(str(path), "w") as nc:
+        nc.createDimension("frame", None)
+        nc.createDimension("atom", 2)
+        nc.createDimension("spatial", 3)
+        nc.createVariable("coordinates", "f4", ("frame", "atom", "spatial"))[:] = np.zeros((3, 2, 3))
+    assert len(trajectory_summary(path, 2, need_time=False)) == 3
+    with pytest.raises(ValueError, match="no native time records"):
+        trajectory_summary(path, 2)
+
+
+def test_velocity_record_follows_the_setting_in_use(tmp_path: Path, monkeypatch) -> None:
+    from mdflow import pipeline, production
+    _system(tmp_path)
+    _restart(tmp_path / "moving.rst7", velocities=True)
+    _fake_engines(monkeypatch)
+    monkeypatch.setattr(production, "_concat_segments", lambda *a: None)
+    text = ("replicas: 1\ninput: {parm7: system.parm7, rst7: moving.rst7, start: production%s}\n"
+            "md: {production: {total_steps: 200, split_segments: 2}}\n")
+
+    def recorded():
+        data = json.loads((tmp_path / "a_top" / "prepare_summary.json").read_text())
+        return [v["new_velocities"] for v in data["coordinates"].values()]
+    pipeline.run_replicas(_config(tmp_path, text % ""), tmp_path, to_stage="prepare")
+    assert recorded() == [False]
+    pipeline.run_replicas(_config(tmp_path, text % ", coordinates_only: true"), tmp_path, to_stage="production")
+    assert recorded() == [True]
+
+
+def test_other_salt_ions_get_their_amber_names(tmp_path: Path) -> None:
+    from mdflow.topology import _normalize_ions_and_water
+    path = tmp_path / "ions.pdb"
+    path.write_text("ATOM      1 K    K       1       0.000   0.000   0.000  1.00  0.00\n"
+                    "ATOM      2 CL   CL      2       0.000   0.000   0.000  1.00  0.00\n")
+    _normalize_ions_and_water(path, ("K+", "Cl-"))
+    lines = path.read_text().splitlines()
+    assert [(ln[12:16].strip(), ln[17:20].strip()) for ln in lines] == [("K+", "K+"), ("Cl-", "Cl-")]
+
+
+def test_mcp_server_answers_over_stdio(tmp_path: Path) -> None:
+    """A client process talks to `mdflow-mcp`, with either generation of the SDK."""
     pytest.importorskip("mcp")
     import asyncio
+    import os
+    import sys
 
-    from mcp import types
-
-    from mdflow.mcp.server import build_server
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
     _system(tmp_path)
     (tmp_path / "md.nc").write_bytes(b"")
     _config(tmp_path, "replicas: 1\ninput: {parm7: system.parm7, trajectory: md.nc, start: mmpbsa}\n"
                       "mmpbsa: {ligand_mask: ':LIG'}\nhpc: {site: local}\n")
-    request = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(
-        name="render_submit_script", arguments={"config_path": str(tmp_path / "system.yaml")}))
-    reply = asyncio.run(build_server().request_handlers[types.CallToolRequest](request))
-    script = reply.root.content[0].text
-    assert "ante-MMPBSA.py not on PATH" in script
-    assert "tleap not on PATH" not in script and "cpptraj not on PATH" not in script
+    server = StdioServerParameters(command=sys.executable, args=["-m", "mdflow.mcp.server"], env=dict(os.environ))
+
+    async def talk():
+        async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            listed = await session.list_tools()
+            script = await session.call_tool("render_submit_script", {"config_path": str(tmp_path / "system.yaml")})
+            wrong = await session.call_tool("status", {})
+            return listed, script, wrong
+    listed, script, wrong = asyncio.run(asyncio.wait_for(talk(), 60))
+    assert {t.name for t in listed.tools} >= {"status", "prepare", "run", "render_submit_script"}
+    text = script.content[0].text
+    assert "ante-MMPBSA.py not on PATH" in text
+    assert "tleap not on PATH" not in text and "cpptraj not on PATH" not in text
+    assert "config_path is required" in wrong.content[0].text or "config_path" in wrong.content[0].text

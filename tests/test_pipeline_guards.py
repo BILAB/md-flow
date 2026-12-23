@@ -839,6 +839,7 @@ def test_mmpbsa_uses_every_production_frame_by_default(tmp_path: Path, monkeypat
     cfg = config._default_config()
     import parmed
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: parmed.load_file(str(pdb)))
+    (tmp_path / "x.parm7").write_text("synthetic topology")
     cfg["mmpbsa"]["decomp"] = [2]
     monkeypatch.setattr(mmpbsa, "_run", lambda cmd, cwd: (Path(cwd) / "RESULTS_MMPBSA_PER_RESIDUE.dat")
                         .write_text("GENERALIZED BORN:\n"))
@@ -950,6 +951,7 @@ def test_mmpbsa_pb_method(tmp_path: Path, monkeypatch) -> None:
     cfg = config._default_config()
     import parmed
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: parmed.load_file(str(pdb)))
+    (tmp_path / "x.parm7").write_text("synthetic topology")
     cfg["mmpbsa"].update(decomp=[2], method="pb")
     calls = []
 
@@ -1074,6 +1076,7 @@ def test_mmpbsa_rerun_rebuilds_the_stripped_topologies(tmp_path: Path, monkeypat
     cfg = config._default_config()
     import parmed
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: parmed.load_file(str(pdb)))
+    (tmp_path / "x.parm7").write_text("synthetic topology")
     cfg["mmpbsa"]["decomp"] = [2]
 
     def fake_run(cmd, cwd):

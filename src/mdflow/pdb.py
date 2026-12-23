@@ -64,6 +64,33 @@ def is_solvent(resname: str, solvent_set: Set[str] = SOLVENT_DEFAULT) -> bool:
     return resname in solvent_set
 
 
+def topology_residue_names(parm: str | Path) -> List[str]:
+    """Residue names of an AMBER parm7, read from its RESIDUE_LABEL section alone."""
+    names: List[str] = []
+    inside = False
+    with open(parm, "r", errors="replace") as fh:
+        for line in fh:
+            if line.startswith("%FLAG"):
+                if inside:
+                    break
+                inside = line.split()[1:2] == ["RESIDUE_LABEL"]
+            elif inside and not line.startswith("%"):
+                line = line.rstrip("\n")
+                names += [line[k:k + 4].strip() for k in range(0, len(line), 4) if line[k:k + 4].strip()]
+    return names
+
+
+def solvent_mask(names: List[str], mask: str, default: str) -> str:
+    """`mask`, extended by the solvent and salt names of the topology that `default` lacks.
+
+    Only the default is extended (HOH, NA, K+, ... of a system built elsewhere or
+    with other salt); a mask set in system.yaml is used as written."""
+    if mask != default:
+        return mask
+    extra = {n for n in names if is_solvent(n)} - set(default.lstrip(":").split(","))
+    return ",".join([default, *sorted(extra)])
+
+
 # -----------------------------------------------------------------------------
 # Residue counting
 # -----------------------------------------------------------------------------

@@ -108,7 +108,7 @@ def _preflight(site: Dict, stages: str, engine: str, to_stage: str = "mmpbsa",
         lines.append(_need(["tleap"], "tleap not on PATH (source AmberTools' amber.sh)"))
     if selected & {"minimize", "equilibrate"}:
         lines.append(_need(["ambpdb"], "ambpdb not on PATH (source AmberTools' amber.sh)"))
-    if selected & {"equilibrate", "rest_pr", "pre_pr", "production"}:
+    if selected & {"equilibrate", "production"}:
         lines.append(_need(["cpptraj"], "cpptraj not on PATH (needed by the equilibration gate "
                                         "and the production join; source AmberTools' amber.sh)"))
     uses_md = bool(selected & {"minimize", "equilibrate", "rest_pr", "pre_pr", "production"})

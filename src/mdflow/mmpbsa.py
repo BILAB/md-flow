@@ -11,6 +11,7 @@ from typing import Dict, List
 
 from . import render, pdb as pdblib
 from .analysis import load_topology
+from .defaults import DEFAULT_MMPBSA
 
 
 def _run(cmd: List[str], cwd: Path) -> None:
@@ -108,8 +109,10 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
     e_mm = workdir / "g_mmpbsa"
     e_mm.mkdir(parents=True, exist_ok=True)
 
-    mb = cfg["mmpbsa"]
     top = load_topology(parm)
+    mb = {**cfg["mmpbsa"]}
+    mb["strip_mask"] = pdblib.solvent_mask(pdblib.topology_residue_names(parm), mb["strip_mask"],
+                                           DEFAULT_MMPBSA["strip_mask"])
     if cif_or_pdb is None:
         masks = pdblib.mmpbsa_masks_from_ligand_mask(top, mb.get("ligand_mask"), mb["strip_mask"])
     else:

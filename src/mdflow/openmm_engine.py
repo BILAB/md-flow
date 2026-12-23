@@ -409,6 +409,8 @@ def run(args) -> None:
     frozen: List[int] = []
     if imin == 1 and int(mdin.get("ibelly", 0)) == 1:
         moving = set(_mask_indices(structure, str(mdin.get("bellymask", ""))))
+        if not moving:
+            raise ValueError(f"bellymask {mdin.get('bellymask')!r} selects no atom, so nothing would move")
         frozen = [i for i in range(natom) if i not in moving and masses[i] > 0]
         for i in frozen:
             system.setParticleMass(i, 0.0)

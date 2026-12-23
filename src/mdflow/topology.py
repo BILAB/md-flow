@@ -162,16 +162,17 @@ _ION_RENAMES = {
 _WATER_RENAMES = {"SOL": "WAT", "HOH": "WAT"}
 
 
-def _normalize_ions_and_water(pdb_path: Path) -> None:
+def _normalize_ions_and_water(pdb_path: Path, salt: Tuple[str, ...] = ()) -> None:
     """Rewrite ATOM records column-aware: ion atom-name + resname → AMBER
-    canonical (Na+/Cl-); SOL → WAT. Idempotent."""
+    canonical (Na+/Cl-, and the names in `salt`, e.g. K+); SOL → WAT. Idempotent."""
+    renames = {**{ion.rstrip("+-").upper(): (ion, ion) for ion in salt}, **_ION_RENAMES}
     out: List[str] = []
     with open(pdb_path, "r", encoding="utf-8") as f:
         for line in f:
             if line.startswith(("ATOM", "HETATM")) and len(line) >= 27:
                 resname = line[17:20].strip()
-                if resname in _ION_RENAMES:
-                    new_atom, new_res = _ION_RENAMES[resname]
+                if resname in renames:
+                    new_atom, new_res = renames[resname]
                     line = line[:12] + f"{new_atom:^4s}" + line[16] + f"{new_res:>3s}" + line[20:]
                 elif resname in _WATER_RENAMES:
                     new_res = _WATER_RENAMES[resname]
@@ -297,6 +298,23 @@ def draws_velocities(cfg: Dict, rst: Path, stage: str) -> bool:
     return False
 
 
+def record_velocities(cfg: Dict, a_top: Path, stage: str) -> None:
+    """Keep the `new_velocities` of prepare_summary.json as `stage` uses it now:
+    input.coordinates_only may have changed since prepare."""
+    from .config import VELOCITY_STAGES, input_files
+    summary = Path(a_top) / "prepare_summary.json"
+    if stage not in VELOCITY_STAGES or not summary.is_file():
+        return
+    record = json.loads(summary.read_text())
+    now = {str(p): draws_velocities(cfg, p, stage) for p in input_files(cfg, "rst7") if p.is_file()}
+    entries = record.get("coordinates", {})
+    if any(k in entries and entries[k].get("new_velocities") != v for k, v in now.items()):
+        for k, v in now.items():
+            if k in entries:
+                entries[k]["new_velocities"] = v
+        render.atomic_write_text(summary, json.dumps(record, indent=2) + "\n")
+
+
 def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) -> Dict:
     """Fail on what would otherwise surface in a later stage, or not at all: a
     force field mdflow has not been validated with, a topology and coordinates of
@@ -347,7 +365,7 @@ def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) 
         if not src.is_file():
             raise FileNotFoundError(f"input.trajectory not found: {src}")
         from .completion import trajectory_summary
-        summary["coordinates"][str(src)] = {"atoms": natom, "frames": len(trajectory_summary(src, natom))}
+        summary["coordinates"][str(src)] = {"atoms": natom, "frames": len(trajectory_summary(src, natom, need_time=False))}
     # The same neutrality bound as prepare's own topology and the equilibration gate.
     if abs(charge) >= 1e-3:
         raise ValueError(f"{parm} is not neutral (net charge {charge:.4f}). Add counter-ions when "
@@ -660,7 +678,7 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
 
     # 7. AMBER-friendly atom & residue names: NA/Na → Na+, CL/Cl → Cl-,
     # SOL/HOH → WAT. Column-aware to survive different gmx output conventions.
-    _normalize_ions_and_water(a_top / "ionized.pdb")
+    _normalize_ions_and_water(a_top / "ionized.pdb", (pos, neg))
 
     # 8. Restore source sequence breaks and explicit TER before the second tleap.
     # Use the solute PDB snapshot as the reference, NOT the gemmi-written CIF:
