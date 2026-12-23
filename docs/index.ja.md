@@ -13,7 +13,7 @@
 | [HPC への投入](hpc.ja.md) | サイトプロファイル、`mdflow submit` |
 | [トラジェクトリ解析と報告書](analysis.ja.md) | `analysis.yaml`、`mdflow analyze`、`mdflow sample`、`mdflow report` |
 | [対象と既知の制限](scope_and_limits.ja.md) | 対応する力場、別の構成の選択肢、実行の停止や意図しない挙動につながる点 |
-| [agent skill と MCP](agents.ja.md) | MCP サーバ、skill の `md-flow` と `mdflow-parameters` |
+| [agent skill と MCP](agents.ja.md) | MCP サーバ、skill の `mdflow` と `mdflow-parameters` |
 | [検証の範囲](../benchmark.ja.md) | リリース時の検証に使った系、モデル、テスト |
 | [検証記録](validation.ja.md) | 検証に使ったエンジン、プラットフォーム、バージョンと、その結果 |
 | [サンプル](../examples/) | `1ubq_protein/`（インストール確認）、`trypsin_benzamidine/`（タンパク質–リガンド系のワークフロー） |

@@ -1,12 +1,11 @@
 ---
-name: md-flow
+name: mdflow
 description: Prepare and run AMBER molecular dynamics for an enzyme–substrate complex, analyze RMSD, RMSF, PCA, chemistry-specific NACs, and MM/PBSA, sample actual snapshots, and generate reproducible reports. Structure prediction and docking belong to pairzyme. Not for reaction barriers, membrane construction, or enhanced-sampling free energies.
 ---
 
 # Enzyme–substrate MD, analysis, and reports
 
-Use the installed `mdflow` CLI. The skill name is `md-flow`; the package,
-CLI, and optional MCP server retain the `mdflow` name. Start from an existing
+Use the installed `mdflow` CLI. Start from an existing
 enzyme–substrate complex or a validated structure from `pairzyme`.
 Do not substitute an inhibitor or product for the requested substrate.
 

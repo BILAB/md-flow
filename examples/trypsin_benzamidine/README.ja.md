@@ -46,7 +46,7 @@ mdflow run -c system.yaml
 - 独自のリガンド入力：tleap は標準の ff19SB / OPC / GAFF2 力場の後に
   `BEN.prep` + `frcmod.BEN` を読み込みます。続いて `prepare` が、2 鎖の複合体を
   0.15 M NaCl を含む OPC 水で溶媒和します。
-- 既定は GAFF2 + ABCG2、代替は RESP と AM1-BCC：`skills/md-flow/forcefield_setup.md` §A–B を参照
+- 既定は GAFF2 + ABCG2、代替は RESP と AM1-BCC：`skills/mdflow/forcefield_setup.md` §A–B を参照
 - MMPBSA の受容体とリガンドの分割：`receptor_chains: [A]` + `ligand_chains: [B]`。
 
 ## 出典

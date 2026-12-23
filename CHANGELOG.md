@@ -46,6 +46,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The repository and the agent skill are renamed from `md-flow` to `mdflow`**,
+  the name of the package and the CLI. GitHub redirects the old address. If you
+  copied `skills/md-flow` or installed the `md-flow` plugin, remove it and
+  install `mdflow`.
 - Documentation: the README keeps the overview, the installation, a first run
   and a list of pages. The details moved to pages under `docs/` (running the
   pipeline, configuration, systems built elsewhere, engines and AMBER builds,
@@ -457,5 +461,5 @@ no-op when `$AMBERHOME` unset, CLI `init` + `--with-cofactor` integration.
   MD are explicitly out of scope (use OpenMM via the `molecular-dynamics`
   skill or `gmx_MMPBSA` instead — see README).
 
-[0.3.0]: https://github.com/BILAB/md-flow/releases/tag/v0.3.0
-[0.2.0]: https://github.com/BILAB/md-flow/releases/tag/v0.2.0
+[0.3.0]: https://github.com/BILAB/mdflow/releases/tag/v0.3.0
+[0.2.0]: https://github.com/BILAB/mdflow/releases/tag/v0.2.0

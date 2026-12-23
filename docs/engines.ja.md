@@ -10,7 +10,7 @@ MD の実行エンジンには pmemd、sander、OpenMM を選択できます。p
 
 ## OpenMM のインストール
 
-**OpenMM** でも、`md.engine: openmm` を指定して同じステージを実行できます（[エンジンの選択](#エンジンの選択)および `skills/md-flow/engines.md` を参照）。
+**OpenMM** でも、`md.engine: openmm` を指定して同じステージを実行できます（[エンジンの選択](#エンジンの選択)および `skills/mdflow/engines.md` を参照）。
 
 ```bash
 conda install -c conda-forge openmm       # or: pip install -e '.[openmm]'
@@ -47,7 +47,7 @@ export GMX=/path/to/gromacs/bin/gmx   # optional: another gmx
 | `MDFLOW_FORCE_CPU` が設定されており、上記以外 | `pmemd`（逐次実行。通常は非推奨） |
 | 上記以外 | `pmemd.cuda_SPFP`（なければ `pmemd.cuda`） |
 
-`md.engine: openmm` を指定すると、最小化を含むすべてのステージを `python -m mdflow.openmm_engine` で実行します。このモジュールは pmemd と同じコマンドライン引数を受け取り、共通の `.in` / `disang.rst` ファイルを読み込んで、pmemd と同じ形式の `.out`、NetCDF トラジェクトリ、`rst7` リスタートファイルを出力するため、再開、来歴の記録、gate、解析の動作は変わりません。`md.openmm` では、プラットフォーム（`auto`：CUDA → OpenCL → CPU の優先順）、精度、GPU、および非結合相互作用の実装（`openmm` または NVIDIA の `cupotential`）を選択できます。設定の対応関係、pmemd との差異、cuPotential の要件は [`skills/md-flow/engines.md`](../skills/md-flow/engines.md) を参照してください。
+`md.engine: openmm` を指定すると、最小化を含むすべてのステージを `python -m mdflow.openmm_engine` で実行します。このモジュールは pmemd と同じコマンドライン引数を受け取り、共通の `.in` / `disang.rst` ファイルを読み込んで、pmemd と同じ形式の `.out`、NetCDF トラジェクトリ、`rst7` リスタートファイルを出力するため、再開、来歴の記録、gate、解析の動作は変わりません。`md.openmm` では、プラットフォーム（`auto`：CUDA → OpenCL → CPU の優先順）、精度、GPU、および非結合相互作用の実装（`openmm` または NVIDIA の `cupotential`）を選択できます。設定の対応関係、pmemd との差異、cuPotential の要件は [`skills/mdflow/engines.md`](../skills/mdflow/engines.md) を参照してください。
 
 実行ファイルが見つからない場合はエラーになります（pmemd の場合は入手先も表示されます）。`minimize` は CPU 上で `mpirun -np $MDFLOW_MPI_NP pmemd.MPI` を実行します（`md.engine: sander` の場合は `sander.MPI`、MPI が利用できなければ `sander`）。`ngpus: 0` のサイトプロファイルでは、投入スクリプト内で `MDFLOW_FORCE_CPU=1` を export します。
 

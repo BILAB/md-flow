@@ -10,22 +10,22 @@
 claude mcp add mdflow -- mdflow-mcp
 ```
 
-これで Claude Code から `prepare`、`run`、`render_submit_script`、`status`、および各ステージのツールを呼び出すことができます。ツール一覧と入力スキーマは [`skills/md-flow/mcp_usage.md`](../skills/md-flow/mcp_usage.md) を参照してください。
+これで Claude Code から `prepare`、`run`、`render_submit_script`、`status`、および各ステージのツールを呼び出すことができます。ツール一覧と入力スキーマは [`skills/mdflow/mcp_usage.md`](../skills/mdflow/mcp_usage.md) を参照してください。
 
 ## skill
 
-`skills/` には `md-flow` と、それを補完する `mdflow-parameters` の 2 つの skill があります。同じ Markdown 資料を Claude Code、Codex、Antigravity で共通して利用することができます。パラメータの参照を解決できるよう、2 つの skill は一緒に配置してください。
+`skills/` には `mdflow` と、それを補完する `mdflow-parameters` の 2 つの skill があります。同じ Markdown 資料を Claude Code、Codex、Antigravity で共通して利用することができます。パラメータの参照を解決できるよう、2 つの skill は一緒に配置してください。
 
 Claude Code では、skill をコピーするか、このリポジトリをローカルプラグインとして読み込みます。
 
 ```bash
 cp -r skills/* ~/.claude/skills/
-claude --plugin-dir /absolute/path/to/md-flow
+claude --plugin-dir /absolute/path/to/mdflow
 ```
 
 Codex では、2 つの skill を `~/.agents/skills/` にコピーするか、対応するプラグイン読み込み機能でリポジトリの `.codex-plugin/plugin.json` を取り込みます。Antigravity は `.antigravity-plugin/plugin.json` を使用し、`agy plugin validate --strict .` で検証できます。
 
-`skills/md-flow/` に含まれるファイル：
+`skills/mdflow/` に含まれるファイル：
 
 | ファイル | 内容 |
 | --- | --- |

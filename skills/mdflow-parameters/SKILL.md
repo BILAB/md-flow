@@ -1,6 +1,6 @@
 ---
 name: mdflow-parameters
-description: Prepare and validate Amber-compatible parameters for a non-standard ligand, cofactor or modified residue. Check GAFF2 coverage, charge accuracy and relevant torsion profiles before MD; retain validated terms and refit only where reference comparisons require it. Covers RESP ESP refinement, UMA-assisted torsion fitting and independent validation. Use when preparing ligand parameters, when `tleap` reports missing types, or when a published set may not cover the intended chemical state. For running MD, see the md-flow skill.
+description: Prepare and validate Amber-compatible parameters for a non-standard ligand, cofactor or modified residue. Check GAFF2 coverage, charge accuracy and relevant torsion profiles before MD; retain validated terms and refit only where reference comparisons require it. Covers RESP ESP refinement, UMA-assisted torsion fitting and independent validation. Use when preparing ligand parameters, when `tleap` reports missing types, or when a published set may not cover the intended chemical state. For running MD, see the mdflow skill.
 ---
 
 # mdflow-parameters: parameters for anything tleap does not know
@@ -9,7 +9,7 @@ description: Prepare and validate Amber-compatible parameters for a non-standard
 input carries a residue that no loaded force field defines. This skill is the
 procedure for producing the `.prep`/`.mol2` + `.frcmod` pair that fixes it, and for
 deciding whether to derive one at all. The default GAFF2 + ABCG2 route and
-complete community parameter sets are described in `../md-flow/forcefield_setup.md`; read that first for a
+complete community parameter sets are described in `../mdflow/forcefield_setup.md`; read that first for a
 covered organic molecule. RESP and GAFF/AM1-BCC remain available when requested.
 The full RESP derivation below is conditional; it is not mandatory for every
 cofactor with complete GAFF2/ABCG2 coverage.

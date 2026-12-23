@@ -46,7 +46,7 @@ not a converged binding-energy calculation.
 - Custom ligand inputs: tleap loads `BEN.prep` + `frcmod.BEN` after the
   standard ff19SB / OPC / GAFF2 force fields; `prepare` then solvates the
   2-chain complex in OPC water with 0.15 M NaCl.
-- GAFF2 + ABCG2 default; RESP and AM1-BCC alternatives: see `skills/md-flow/forcefield_setup.md` §A–B
+- GAFF2 + ABCG2 default; RESP and AM1-BCC alternatives: see `skills/mdflow/forcefield_setup.md` §A–B
 - MMPBSA partition: `receptor_chains: [A]` + `ligand_chains: [B]`.
 
 ## Source

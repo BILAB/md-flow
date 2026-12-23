@@ -1,11 +1,11 @@
 {
-  "name": "md-flow",
+  "name": "mdflow",
   "version": "0.3.0",
   "description": "AMBER enzyme–substrate MD, trajectory analysis, snapshots and reports.",
   "license": "MIT",
   "skills": "./skills/",
   "interface": {
-    "displayName": "MD Flow",
+    "displayName": "mdflow",
     "shortDescription": "Enzyme MD and analysis",
     "longDescription": "Prepare enzyme–substrate complexes, run AMBER MD, analyze RMSD, RMSF, PCA, NAC and MM/PBSA, sample native frames, and generate traceable reports. Structure prediction belongs to pairzyme.",
     "developerName": "mdflow contributors",
