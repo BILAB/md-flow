@@ -98,14 +98,14 @@ def run_minimize(cfg: Dict, workdir: Path, parm: Path, rst: Path,
     plain_mask = s1["bellymask"]
     if int(s1["ibelly"]) == 1:
         # with every atom fixed, stage 1 would pass without relaxing the solvent
-        solvent = pdblib.solvent_names(parm)
+        solvent = pdblib.solvent_residues(parm)
         chosen = is_set(cfg, "md", "minimize", "stage1", "bellymask")
-        if not chosen and not solvent and pdblib.parm_residue_names(parm):
+        if not chosen and solvent and not any(solvent):
             raise ValueError(f"{parm} has no water or salt-ion residue that mdflow knows, so the first "
                              f"minimisation would move nothing. Set md.minimize.stage1.bellymask to the "
                              f"solvent, or md.minimize.stage1.ibelly: 0")
         if not chosen:
-            s1["bellymask"] = pdblib.solvent_mask(solvent, s1["bellymask"])
+            s1["bellymask"] = pdblib.solvent_mask(parm, s1["bellymask"])
     s2 = cfg["md"]["minimize"]["stage2"]
 
     def min1_input(bellymask: str) -> str:

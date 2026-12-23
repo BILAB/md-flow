@@ -51,6 +51,14 @@ def skip_reason(cfg: Dict, stage: str) -> str | None:
     return None
 
 
+def script_options(cfg: Dict) -> Dict:
+    """What a submit script needs to know to check only the tools of the stages that run."""
+    return {"skip": tuple(s for s in STAGES if skip_reason(cfg, s)),
+            "build": not cfg["input"].get("parm7"),
+            "gate": cfg["md"]["gate"].get("enabled", True),
+            "join": len(prod_stems(cfg)) > 1}
+
+
 def _eq_done(eq_dir: Path, cfg: Dict | None = None) -> Path | None:
     """Final restart of the equilibration, or None unless EVERY configured stage
     finished (its .out ends with pmemd's timing block). A restart appears every

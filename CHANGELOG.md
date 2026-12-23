@@ -39,8 +39,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The MCP server marks a failed call with `isError`.
 - `input.trajectory` may lack frame times, or have times that start over, as in a
   trajectory converted from an ASCII one or joined from several runs.
-- The submit script asks for cpptraj only if a selected stage or the equilibration
-  gate needs it.
+- The submit script asks for cpptraj only if the equilibration gate or the join of
+  several production segments needs it.
 - Restarts with the same content are refused as starting points of several
   replicas also when `input.coordinates_only` is removed after `prepare`.
 

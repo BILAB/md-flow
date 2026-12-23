@@ -268,7 +268,20 @@ def input_trajectory(cfg: Dict, replica: int = 1) -> Path:
     """The trajectory `input.trajectory` names for `replica` (start: mmpbsa)."""
     from .config import input_files
     files = input_files(cfg, "trajectory")
+    _refuse_equal_trajectories(files)
     return files[int(replica) - 1] if len(files) > 1 else files[0]
+
+
+def _refuse_equal_trajectories(files: List[Path]) -> None:
+    """The same data under two names is not two samples. Files of the same size are
+    compared; two different runs already differ in the first frame."""
+    import filecmp
+    for i, a in enumerate(files):
+        for b in files[:i]:
+            if a.is_file() and b.is_file() and a.stat().st_size == b.stat().st_size \
+                    and (a.samefile(b) or filecmp.cmp(a, b, shallow=False)):
+                raise ValueError(f"input.trajectory: {b} and {a} hold the same data. The same trajectory "
+                                 f"counted twice is not a second sample; for one trajectory set replicas: 1")
 
 
 def _parm7_flags(parm: Path) -> set:
@@ -313,11 +326,11 @@ def draws_velocities(cfg: Dict, rst: Path, stage: str) -> bool:
             f"replica as a list, set input.coordinates_only: true to draw new velocities for each "
             f"replica, or set replicas: 1")
     if n > 1:
-        # by content, among the copies in a_top or the files themselves: the setting may
-        # have changed after prepare
+        # by content, among the files of these replicas, or their copies in a_top: the
+        # settings may have changed after prepare
         files = input_files(cfg, "rst7")
         if Path(rst).resolve() not in files:
-            files = sorted(Path(rst).parent.glob("complex.rep*.rst7"))
+            files = [input_coordinates(Path(rst).parent, r) for r in range(1, n + 1)]
         same = [_sha256(p) for p in files if p.is_file()].count(_sha256(rst))
         if same > 1:
             raise ValueError(
@@ -367,6 +380,7 @@ def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) 
         if start in VELOCITY_STAGES:
             info["new_velocities"] = draws_velocities(cfg, src, start)
         summary["coordinates"][str(src)] = info      # by path: replicas may share a file name
+    _refuse_equal_trajectories(trajs)
     for src in trajs:
         if not src.is_file():
             raise FileNotFoundError(f"input.trajectory not found: {src}")

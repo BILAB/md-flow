@@ -78,6 +78,7 @@ What can still stop or mislead a run, and what to do about it.
   and any production concatenation pass validation. Each reused segment must have a latest
   `run_record.jsonl` entry matching the current topology and predecessor restart hashes;
   missing or changed proof stops with a stage-specific forced-rerun command.
+  `--force` on `mmpbsa` replaces the previous results without archiving them.
   A `prepare` killed with SIGKILL leaves
   `a_top/.prepare.lock`; the next run waits 2 h, then reports the lock path.
 - **Spaces or shell characters** (`$(`) in the work directory, the gmx path, or a custom file
@@ -86,8 +87,8 @@ What can still stop or mislead a run, and what to do about it.
   (Na⁺, K⁺, Li⁺, Rb⁺, Cs⁺, Cl⁻, Br⁻, F⁻, I⁻) by residue name, so an ion of that kind bound in the
   protein is moved with the solvent in the first minimization and stripped for MM/PBSA. To keep it
   for MM/PBSA, spare it by its residue number in the topology, for example
-  `strip_mask: ":WAT,Na+,Cl-,K+&!:305"`. Mg²⁺, Zn²⁺ and other metal ions stay with the receptor,
-  and the log lists every ion that does.
+  `strip_mask: ":WAT,Na+,Cl-,K+&!:305"`. Mg²⁺, Zn²⁺ and other metal ions stay with the receptor.
+  The log lists the ions and water that stay.
 - **`solvent.ion_pos` and `ion_neg` take these monovalent ions only.** Build a system with other
   salt elsewhere and give it as `input.parm7`.
 - **The GB decomposition stops at K⁺, Mn, Fe, Co, Ni and Cu,** because sander has no surface

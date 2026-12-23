@@ -46,7 +46,7 @@ mmpbsa:
   saltcon: 0.15                     # M
   radii: mbondi3                    # required for igb=8
   decomp: [2, 4]                    # 2 = per-residue, 4 = pairwise, [] = none
-  strip_mask: ":WAT,Na+,Cl-"        # the default also covers other water and salt names of the topology
+  # strip_mask: ":WAT,Na+,Cl-"      # unset: also the other water and salt names of the topology
   verbose: 1
   keep_files: 0
 ```
@@ -59,7 +59,7 @@ emitted masks. `receptor_extra` wins over the chain, so a cofactor in the chain
 of the ligand can be moved to the receptor. To keep a bound water or salt ion,
 spare it by its residue number in the topology
 (`strip_mask: ":WAT,Na+,Cl-,K+&!:305"`); it joins the receptor. The log lists
-the ions that stay in the complex. Partial-residue stripping, overlapping receptor/ligand
+the ions and water that stay in the complex. Partial-residue stripping, overlapping receptor/ligand
 selections, and retained residues without an unambiguous source-chain mapping
 are rejected.
 
@@ -71,7 +71,10 @@ receptor. It cannot be combined with the chain settings.
 `receptor_chains`, `ligand_chains` and `receptor_extra` are errors with
 `input.parm7`. A mask that selects part of a residue, a stripped residue or no
 residue is rejected, and so is a system in which water or salt ions remain after
-stripping. To run MM/PBSA alone on the trajectory of another run, set
+stripping, unless `strip_mask` spares them by number. Water under a name that
+mdflow does not know (`T3P`, for example) is recognized by its atoms only if no
+water has a known name; otherwise it stays in the complex and the log lists it.
+To run MM/PBSA alone on the trajectory of another run, set
 `input.start: mmpbsa` and `input.trajectory` (`prepare_system.md`).
 
 ## igb / radii pairings

@@ -44,11 +44,11 @@ def _line(i, name, res, chain, n, icode=" "):
 
 def test_default_masks_cover_the_solvent_of_the_topology(tmp_path: Path) -> None:
     from mdflow.defaults import DEFAULT_MIN
-    from mdflow.pdb import solvent_mask, solvent_names
+    from mdflow.pdb import solvent_mask
     default = DEFAULT_MIN["stage1"]["bellymask"]
 
     def mask(*residues):
-        return solvent_mask(solvent_names(_parm(tmp_path / "s.parm7", residues)), default)
+        return solvent_mask(_parm(tmp_path / "s.parm7", residues), default)
     assert mask("ALA", "WAT", "Na+", "Cl-") == default          # earlier runs keep their input files
     assert mask("ALA", "HOH", "NA", "CL") == default + ",CL,HOH,NA"
     assert mask("ALA", "WAT", "K+", "BR") == default + ",BR,K+"
@@ -56,6 +56,24 @@ def test_default_masks_cover_the_solvent_of_the_topology(tmp_path: Path) -> None
     assert mask("ALA", "LIG") == default                        # MM/PBSA of a dry system
     assert mask("ALA", ("T4P", [*WATER, ("EPW", 0)])) == default + ",T4P"
     assert mask("ALA", ("WA1", WATER), ("WAT", WATER)) == default       # named apart on purpose
+    ligand = ("BR", [("C1", 6), ("C2", 6)])                     # a molecule with the name of an ion
+    assert mask("ALA", ligand, "WAT") == default
+    assert mask("ALA", ligand, ligand, "WAT", "BR") == default + ",BR&!:2-3"
+
+
+def test_ligand_with_the_name_of_an_ion_is_solute(tmp_path: Path) -> None:
+    from mdflow import pdb
+    from mdflow.analysis import load_topology
+    source = tmp_path / "in.pdb"
+    source.write_text(_line(1, "CA", "ALA", "A", 1) + _line(2, "C1", "BR", "B", 1) + _line(3, "C2", "BR", "B", 1)
+                      + _line(4, "BR", "BR", "C", 1) + "END\n")
+    parm = _parm(tmp_path / "s.parm7", [("ALA", [("CA", 6), ("CB", 6)]), ("BR", [("C1", 6), ("C2", 6)]),
+                                        ("BR", [("BR", 35)])])
+    assert pdb.solute_residue_count(source) == pdb.parm_solute_residue_count(parm) == 2
+    assert [r["name"] for r in pdb.input_solute_residues(source)] == ["ALA", "BR"]
+    masks = pdb.derive_mmpbsa_masks(source, ["A"], ["B"], topology=load_topology(parm),
+                                    strip_mask=pdb.solvent_mask(parm, ":WAT,Na+,Cl-"))
+    assert (masks["receptor_mask"], masks["ligand_mask"], masks["kept"]) == (":1-1", ":2-2", [])
 
 
 def test_mask_of_the_user_is_kept_even_if_it_equals_the_default(tmp_path: Path, monkeypatch) -> None:
@@ -102,7 +120,7 @@ def test_bound_ion_is_kept_by_its_number(tmp_path: Path) -> None:
         mmpbsa_masks_from_ligand_mask(top, ":LIG", ":WAT,Cl-")
     masks = mmpbsa_masks_from_ligand_mask(top, ":LIG", ":WAT,Cl-,K+ & !:3")
     assert (masks["receptor_mask"], masks["ligand_mask"]) == (":1-1,3-4", ":2-2")
-    assert masks["ions"] == ["K+ 3", "MG 4"]
+    assert masks["kept"] == ["K+ 3", "MG 4"]
     source = tmp_path / "in.pdb"
     source.write_text(_line(1, "CA", "ALA", "A", 1) + _line(2, "CA", "LIG", "B", 1) + _line(3, "K", "K", "A", 9)
                       + _line(4, "CA", "MG", "A", 10) + "END\n")
@@ -222,6 +240,37 @@ def test_one_trajectory_is_one_replica(tmp_path: Path) -> None:
             _config(tmp_path, "replicas: 2\n" + text % given)
 
 
+def test_equal_trajectories_under_two_names_are_refused(tmp_path: Path) -> None:
+    import os
+
+    from mdflow.topology import input_trajectory
+    (tmp_path / "a.nc").write_bytes(b"one")
+    (tmp_path / "b.nc").write_bytes(b"two")
+    shutil.copy(tmp_path / "a.nc", tmp_path / "copy.nc")
+    os.link(tmp_path / "a.nc", tmp_path / "link.nc")
+    text = "replicas: 2\ninput: {parm7: s.parm7, trajectory: [a.nc, %s], start: mmpbsa}\n"
+    assert input_trajectory(_config(tmp_path, text % "b.nc"), 2).name == "b.nc"
+    for other in ("copy.nc", "link.nc"):
+        with pytest.raises(ValueError, match="hold the same data"):
+            input_trajectory(_config(tmp_path, text % other), 1)
+
+
+def test_a_replica_that_is_no_longer_used_does_not_count(tmp_path: Path, monkeypatch) -> None:
+    from mdflow import pipeline, production
+    _system(tmp_path)
+    _restart(tmp_path / "a.rst7", velocities=True)
+    _restart(tmp_path / "b.rst7", velocities=True, shift=1.0)
+    ran = _fake_engines(monkeypatch)
+    monkeypatch.setattr(production, "_concat_segments", lambda *a: None)
+    text = ("replicas: %d\ninput: {parm7: system.parm7, rst7: [%s], start: production%s}\n"
+            "md: {production: {total_steps: 200, split_segments: 1}}\n")
+    three = _config(tmp_path, text % (3, "a.rst7, b.rst7, a.rst7", ", coordinates_only: true"))
+    pipeline.run_replicas(three, tmp_path, to_stage="prepare")
+    two = _config(tmp_path, text % (2, "a.rst7, b.rst7", ""))
+    pipeline.run_replicas(two, tmp_path, from_stage="production", to_stage="production")
+    assert len(ran) == 2
+
+
 def test_equal_restarts_are_refused_also_after_prepare(tmp_path: Path, monkeypatch) -> None:
     from mdflow import pipeline, production
     _system(tmp_path)
@@ -333,7 +382,15 @@ def test_submit_script_asks_for_cpptraj_where_the_gate_or_the_join_needs_it(tmp_
     assert all(map(asks, ("equilibrate", "rest_pr", "pre_pr", "production")))
     assert not asks("minimize") and not asks("mmpbsa")
     assert not asks("rest_pr", gate=False) and not asks("pre_pr", skip=elsewhere)
-    assert asks("production", gate=False, skip=elsewhere)
+    assert asks("production", gate=False) and not asks("production", gate=False, join=False)
+
+
+def test_submit_script_knows_the_stages_that_the_config_skips(tmp_path: Path) -> None:
+    from mdflow.pipeline import script_options
+    plain = script_options(_config(tmp_path, "input: {pdb: in.pdb}\nmd: {production: {split_segments: 1}}\n"))
+    assert plain == {"skip": ("rest_pr", "pre_pr"), "build": True, "gate": True, "join": False}
+    given = script_options(_config(tmp_path, "input: {parm7: s.parm7, trajectory: md.nc, start: mmpbsa}\n"))
+    assert given["skip"] == ("minimize", "equilibrate", "rest_pr", "pre_pr", "production") and not given["build"]
 
 
 def test_mcp_marks_failures(tmp_path: Path) -> None:

@@ -54,7 +54,7 @@ the same way: it reads only the coordinates and the box, as `ntx=1` with
 
 A list in `input.rst7` or `input.trajectory` has one file per replica, in the
 order of the replicas, and mdflow stops unless its length equals the value of
-the top-level `replicas` key (3 by default). A single file is used for every
+the top-level `replicas` key (3 by default). A single `input.rst7` is used for every
 replica. With `rest_pr`, `pre_pr` or `production`, a single restart that holds
 velocities would start every replica from the same coordinates and velocities,
 so mdflow stops when `replicas` is 2 or more. In that case, give a list, set

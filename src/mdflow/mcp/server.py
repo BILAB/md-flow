@@ -157,10 +157,7 @@ async def call(name: str, args: Dict[str, Any]) -> list[TextContent]:
                 stages=args.get("from_stage", "all"),
                 to_stage=args.get("to_stage", "mmpbsa"),
                 nonbonded=cfg["md"]["openmm"]["nonbonded"],
-                # as `mdflow submit`: stages before input.start do not run
-                skip=tuple(pipeline.STAGES[1:pipeline.STAGES.index(cfgmod.entry_stage(cfg))]),
-                build=not cfg["input"].get("parm7"),
-                gate=cfg["md"]["gate"].get("enabled", True),
+                **pipeline.script_options(cfg),
             )
             return [TextContent(type="text", text=txt)]
         return _err(f"unknown tool '{name}'")

@@ -37,7 +37,7 @@ def strip_mask(cfg: Dict, parm: Path) -> str:
     mask = "".join(cfg["mmpbsa"]["strip_mask"].split())
     if is_set(cfg, "mmpbsa", "strip_mask") or not Path(parm).is_file():
         return mask
-    return pdblib.solvent_mask(pdblib.solvent_names(parm), mask)
+    return pdblib.solvent_mask(parm, mask)
 
 
 def inputs_fingerprint(cfg: Dict, parm: Path, traj: Path) -> Dict:
@@ -156,11 +156,9 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
             topology=top, strip_mask=mb["strip_mask"],
         )
 
-    ions = masks.get("ions") or []
-    if ions:
-        print(f"[mdflow] mmpbsa: {len(ions)} ion(s) stay in the complex: {', '.join(ions[:12])}"
-              f"{', ...' if len(ions) > 12 else ''}. If they are salt, add their names to mmpbsa.strip_mask",
-              flush=True, file=sys.stderr)
+    if masks.get("kept"):
+        print(f"[mdflow] mmpbsa: ions and water that stay in the complex: {'; '.join(masks['kept'])}. "
+              f"If they are bulk solvent, add their names to mmpbsa.strip_mask", flush=True, file=sys.stderr)
 
     method = mb.get("method", "gb")
     if method not in ("gb", "pb"):

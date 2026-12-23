@@ -254,9 +254,6 @@ def submit(config_path: str, workdir: Optional[str], site_override: Optional[str
     wdir = _workdir(cfg, workdir)
     cfg_abs = Path(config_path).resolve()
     stages = from_stage or "all"
-    # stages before input.start do not run, so their tools are not required of the job
-    entry = pipeline.STAGES.index(cfgmod.entry_stage(cfg))
-    skip = tuple(s for s in pipeline.STAGES[1:entry])
     from .render import atomic_write_text
     sched = site.get("scheduler", "local")
     rc = 0
@@ -267,8 +264,7 @@ def submit(config_path: str, workdir: Optional[str], site_override: Optional[str
                                       replica=r, engine=cfg["md"].get("engine", "pmemd"),
                                       to_stage=to_stage,
                                       nonbonded=cfg["md"]["openmm"]["nonbonded"],
-                                      skip=skip, build=not cfg["input"].get("parm7"),
-                                      gate=cfg["md"]["gate"].get("enabled", True))
+                                      **pipeline.script_options(cfg))
         out_path = wdir / f"submit_{name}.sh"
         atomic_write_text(out_path, script)
         out_path.chmod(0o755)
