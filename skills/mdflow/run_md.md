@@ -213,9 +213,13 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   different claims, so before rest_pr, pre_pr and production mdflow checks each
   replica's equilibration from its own files: the positional-restraint mask
   against the solute residue count of `a_top/complex.cif`, the end temperature
-  against `temp_final`, the solute CA RMSD against `b_min/min2.rst7`, the net
+  against `temp_final`, the solute RMSD against `b_min/min2.rst7`, the net
   charge, every configured restraint in `disang.rst` and a column for it in each
   `<segment>_dist.dat`, and the frames kept. A failure stops the run;
   `c_eq/gate.json` has every value. Bounds are under `md.gate`; `mdflow gate`
   re-checks without running anything. The gate does not tell you whether a
   restrained coordinate reached its window — measure that from the trajectory.
+  The RMSD fit uses Cα atoms, falling back to solute backbone heavy atoms and
+  then all solute heavy atoms when fewer than three atoms are selected.
+  `c_eq/gate.json` records the mask. Set `md.gate.rmsd_mask` to choose a
+  mask with at least three atoms.

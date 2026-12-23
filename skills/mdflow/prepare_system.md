@@ -153,7 +153,7 @@ The checks stop on:
 | `input.start` | coordinates | stages that run after `prepare` |
 |---|---|---|
 | `minimize` (default) | the system as built | all |
-| `equilibrate` | a minimized structure | equilibration onward. The gate measures the solute CA RMSD from these coordinates instead of `b_min/min2.rst7` |
+| `equilibrate` | a minimized structure | equilibration onward. The gate measures solute RMSD from these coordinates instead of `b_min/min2.rst7` |
 | `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with or without velocities | that stage onward. The gate is skipped, and `mdflow gate` stops because there is no equilibration to check |
 | `mmpbsa` | `input.trajectory` (NetCDF; one file, or one per replica) in place of `input.rst7` | MM/PBSA on that trajectory |
 

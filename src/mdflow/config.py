@@ -117,6 +117,7 @@ def _default_config() -> Dict[str, Any]:
 
 # keys the code reads that have no entry in defaults
 _EXTRA_KEYS = {
+    ("md", "gate"): {"rmsd_mask"},
     ("md", "equilibrate"): {"dumpfreq"},
     ("md", "production"): {"dumpfreq"},
     ("md", "rest_pr"): {"dumpfreq"},

@@ -7,6 +7,8 @@ from the actual topology and trajectories. The frame windows and atom selections
 are explicit; there are no universal NAC thresholds. Fit before RMSF and use
 one common PCA basis for replica comparisons. Measure substrate pose after the
 protein fit, and count natural NAC occurrence only in unrestrained production.
+For periodic inputs, cpptraj repairs bonds across box boundaries before imaging
+and fitting. Hydrogen bonds and water bridges use the nearest periodic image.
 
 `analysis.yaml` can also request dihedral angles, distances between group
 centers, the shortest of several distances, hydrogen-bond occupancies with water
@@ -24,6 +26,9 @@ pooled replicas with a block-bootstrap interval, the free energy −RT ln p and
 the visits to the NAC. `mdflow sample` can take the cluster representatives,
 frames spread over chosen observables or a fixed number of frames from each
 replica, and can add the waters closest to a site in each frame.
+Visits, autocorrelation and bootstrap blocks stay within continuous segments.
+Thermodynamic averages use the union of selected time windows. Each sampled
+frame lists its topology in the snapshot manifest.
 
 ```bash
 mdflow analyze -a analysis.yaml -o analysis
@@ -39,3 +44,7 @@ or excluded inputs, and preserves source information for each sampled frame.
 MM/PBSA is executed separately by `mdflow mmpbsa`; analysis can incorporate its
 existing outputs, including the energy terms and the per-residue decomposition,
 with explicit method, partition, and entropy information.
+The report groups compatible MM/PBSA results by solvent model, energy terms,
+receptor and substrate selections, and decomposition. It records unavailable
+PCA or clustering results with the reason. If no font covers the replica names,
+figures use numbered labels and the report gives the corresponding names.

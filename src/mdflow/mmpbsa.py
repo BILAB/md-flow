@@ -7,11 +7,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List
 
 from . import render, pdb as pdblib
-from .analysis import _nc, load_topology
+from .analysis import _nc, imaging_commands, load_topology, run_cpptraj, trajectory_has_box
 from .config import is_set
 
 
@@ -95,10 +96,10 @@ def _mpi_invocation(max_ranks: int | None = None) -> List[str]:
 _DECOMP_SUFFIX = {2: "PER_RESIDUE", 4: "PAIRWISE"}
 
 
-def trajectory_frames(traj: Path) -> int:
-    """Number of frames in an AMBER NetCDF trajectory."""
+def trajectory_info(traj: Path) -> tuple[int, bool]:
+    """Frame count and periodic box availability of an AMBER NetCDF trajectory."""
     with _nc(Path(traj)) as variables:
-        return int(variables["coordinates"].shape[0])
+        return int(variables["coordinates"].shape[0]), trajectory_has_box(variables)
 
 
 def frame_range(mb: Dict, n_traj: int) -> tuple[int, int, int]:
@@ -163,6 +164,9 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
     method = mb.get("method", "gb")
     if method not in ("gb", "pb"):
         raise ValueError(f"mmpbsa.method must be gb or pb, got {method!r}")
+    frames, has_box = trajectory_info(traj)
+    start, end, interval = frame_range(mb, frames)
+    n_frames = (end - start) // interval + 1
     pb = mb.get("pb") or {}
     # ante-MMPBSA: strip waters/ions, then split off ligand and receptor. It refuses
     # to overwrite its outputs, and a rerun may need other radii (GB vs PB), so the
@@ -178,63 +182,74 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
         (e_mm / f"DECOMP_MMPBSA_{suffix}.dat").unlink(missing_ok=True)
     (e_mm / "RESULTS_MMPBSA.dat").unlink(missing_ok=True)
     (e_mm / _INPUTS_RECORD).unlink(missing_ok=True)
-    _run(["ante-MMPBSA.py", "-p", str(parm),
-          "-s", mb["strip_mask"],
-          "-c", "complex.parm7", "--radii", radii], cwd=e_mm)
+    with tempfile.TemporaryDirectory(prefix="input_", dir=e_mm) as temporary:
+        inputs = Path(temporary)
+        (inputs / "solvated.parm7").symlink_to(parm.resolve())
+        (inputs / "source.nc").symlink_to(traj.resolve())
+        solvated_name = f"{inputs.name}/solvated.parm7"
+        trajectory_name = f"{inputs.name}/source.nc"
+        _run(["ante-MMPBSA.py", "-p", solvated_name,
+              "-s", mb["strip_mask"],
+              "-c", "complex.parm7", "--radii", radii], cwd=e_mm)
 
-    _run(["ante-MMPBSA.py", "-p", "complex.parm7",
-          "-n", masks["ligand_mask"],
-          "-l", "ligand.parm7", "-r", "receptor.parm7",
-          "--radii", radii], cwd=e_mm)
+        _run(["ante-MMPBSA.py", "-p", "complex.parm7",
+              "-n", masks["ligand_mask"],
+              "-l", "ligand.parm7", "-r", "receptor.parm7",
+              "--radii", radii], cwd=e_mm)
 
-    start, end, interval = frame_range(mb, trajectory_frames(traj))
-    print(f"[mdflow] mmpbsa: frames {start}..{end} every {interval}", flush=True, file=sys.stderr)
-    base_ctx = dict(
-        startframe=start, endframe=end, interval=interval,
-        verbose=mb["verbose"], keep_files=mb["keep_files"],
-        receptor_mask=masks["receptor_mask"], ligand_mask=masks["ligand_mask"],
-        strip_mask=mb["strip_mask"], igb=mb["igb"], saltcon=mb["saltcon"],
-        method=method, **{k: v for k, v in pb.items() if k != "radii"},
-    )
+        print(f"[mdflow] mmpbsa: frames {start}..{end} every {interval}", flush=True, file=sys.stderr)
+        if has_box:
+            repaired = f"{inputs.name}/whole.nc"
+            run_cpptraj("cpptraj", e_mm, [f"parm {solvated_name}",
+                                          f"trajin {trajectory_name} {start} {end} {interval}",
+                                          *imaging_commands(), f"trajout {repaired} netcdf"], "mmpbsa_image")
+            trajectory_name = repaired
+            start, end, interval = 1, n_frames, 1
+        base_ctx = dict(
+            startframe=start, endframe=end, interval=interval,
+            verbose=mb["verbose"], keep_files=mb["keep_files"],
+            receptor_mask=masks["receptor_mask"], ligand_mask=masks["ligand_mask"],
+            strip_mask=mb["strip_mask"], igb=mb["igb"], saltcon=mb["saltcon"],
+            method=method, **{k: v for k, v in pb.items() if k != "radii"},
+        )
 
-    # MMPBSA.py.MPI fails with "Must have at least as many frames as
-    # processors" when ranks > frames. Cap accordingly.
-    n_frames = (end - start) // interval + 1
-    mpi = _mpi_invocation(max_ranks=n_frames)
-    outputs: Dict[str, str] = {}
-    if not mb["decomp"]:
-        render.render_to("mmpbsa.in.j2", {**base_ctx, "idecomp": 0}, e_mm / "mmpbsa.in")
-        _run_mmpbsa_py(mpi + ["-O", "-i", "mmpbsa.in", "-o", "RESULTS_MMPBSA.dat.part",
-                              "-sp", str(parm), "-cp", "complex.parm7", "-rp", "receptor.parm7",
-                              "-lp", "ligand.parm7", "-y", str(traj)], e_mm, method)
-    for idecomp in mb["decomp"]:
-        suffix = _DECOMP_SUFFIX.get(idecomp, f"DECOMP{idecomp}")
-        in_name = f"mmpbsa_{suffix.lower()}.in"
-        # write per-pass copies of RESULTS / DECOMP so the second pass
-        # cannot silently invalidate the first.
-        results_name = f"RESULTS_MMPBSA_{suffix}.dat"
-        decomp_name = f"DECOMP_MMPBSA_{suffix}.dat"
-        render.render_to("mmpbsa.in.j2",
-                         {**base_ctx, "idecomp": idecomp},
-                         e_mm / in_name)
-        _run_mmpbsa_py(mpi + ["-O", "-i", in_name,
-                              "-o", results_name,
-                              "-do", decomp_name,
-                              "-sp", str(parm),
-                              "-cp", "complex.parm7",
-                              "-rp", "receptor.parm7",
-                              "-lp", "ligand.parm7",
-                              "-y", str(traj)], e_mm, method)
-        outputs[f"results_{suffix.lower()}"] = str(e_mm / results_name)
-        outputs[f"decomp_{suffix.lower()}"] = str(e_mm / decomp_name)
-    # canonical "RESULTS_MMPBSA.dat" is a copy of the last pass's results
-    # (kept for backward compatibility with downstream parsers).
-    if mb["decomp"]:
-        last_suffix = _DECOMP_SUFFIX.get(mb["decomp"][-1], f"DECOMP{mb['decomp'][-1]}")
-        shutil.copy2(e_mm / f"RESULTS_MMPBSA_{last_suffix}.dat",
-                     e_mm / "RESULTS_MMPBSA.dat")
-    else:
-        os.replace(e_mm / "RESULTS_MMPBSA.dat.part", e_mm / "RESULTS_MMPBSA.dat")
+        # MMPBSA.py.MPI fails with "Must have at least as many frames as
+        # processors" when ranks > frames. Cap accordingly.
+        mpi = _mpi_invocation(max_ranks=n_frames)
+        outputs: Dict[str, str] = {}
+        if not mb["decomp"]:
+            render.render_to("mmpbsa.in.j2", {**base_ctx, "idecomp": 0}, e_mm / "mmpbsa.in")
+            _run_mmpbsa_py(mpi + ["-O", "-i", "mmpbsa.in", "-o", "RESULTS_MMPBSA.dat.part",
+                                  "-sp", solvated_name, "-cp", "complex.parm7", "-rp", "receptor.parm7",
+                                  "-lp", "ligand.parm7", "-y", trajectory_name], e_mm, method)
+        for idecomp in mb["decomp"]:
+            suffix = _DECOMP_SUFFIX.get(idecomp, f"DECOMP{idecomp}")
+            in_name = f"mmpbsa_{suffix.lower()}.in"
+            # write per-pass copies of RESULTS / DECOMP so the second pass
+            # cannot silently invalidate the first.
+            results_name = f"RESULTS_MMPBSA_{suffix}.dat"
+            decomp_name = f"DECOMP_MMPBSA_{suffix}.dat"
+            render.render_to("mmpbsa.in.j2",
+                             {**base_ctx, "idecomp": idecomp},
+                             e_mm / in_name)
+            _run_mmpbsa_py(mpi + ["-O", "-i", in_name,
+                                  "-o", results_name,
+                                  "-do", decomp_name,
+                                  "-sp", solvated_name,
+                                  "-cp", "complex.parm7",
+                                  "-rp", "receptor.parm7",
+                                  "-lp", "ligand.parm7",
+                                  "-y", trajectory_name], e_mm, method)
+            outputs[f"results_{suffix.lower()}"] = str(e_mm / results_name)
+            outputs[f"decomp_{suffix.lower()}"] = str(e_mm / decomp_name)
+        # canonical "RESULTS_MMPBSA.dat" is a copy of the last pass's results
+        # (kept for backward compatibility with downstream parsers).
+        if mb["decomp"]:
+            last_suffix = _DECOMP_SUFFIX.get(mb["decomp"][-1], f"DECOMP{mb['decomp'][-1]}")
+            shutil.copy2(e_mm / f"RESULTS_MMPBSA_{last_suffix}.dat",
+                         e_mm / "RESULTS_MMPBSA.dat")
+        else:
+            os.replace(e_mm / "RESULTS_MMPBSA.dat.part", e_mm / "RESULTS_MMPBSA.dat")
     render.atomic_write_text(e_mm / _INPUTS_RECORD,
                              json.dumps(inputs_fingerprint(cfg, parm, traj), indent=2) + "\n")
     outputs["results"] = str(e_mm / "RESULTS_MMPBSA.dat")

@@ -61,7 +61,7 @@ What can still stop or mislead a run, and what to do about it.
 - **The gate is judged again on every resume,** from `c_eq/md*.nc` and cpptraj; a run whose eq
   trajectories were deleted stops there (disable the gate for that resume). The end
   temperature is one sample, so a system of a few thousand atoms may fail it by chance; the
-  solute CA RMSD limit (2 Å) compares the final equilibration structure with the minimized one.
+  solute RMSD limit (2 Å) compares the final equilibration structure with the minimized one.
 - **Changing only a restraint's `comment`** changes `disang.rst`, so finished stages refuse to resume.
 - **Disulfides are bonded only when the input declares them** (PDB `SSBOND`, mmCIF
   `struct_conn` `disulf`): `prepare` renames those Cys to `CYX`, writes a tleap `bond` for

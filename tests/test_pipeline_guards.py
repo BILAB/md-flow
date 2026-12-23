@@ -842,7 +842,7 @@ def test_mmpbsa_uses_every_production_frame_by_default(tmp_path: Path, monkeypat
     monkeypatch.setattr(mmpbsa, "_run", lambda cmd, cwd: (Path(cwd) / "RESULTS_MMPBSA_PER_RESIDUE.dat")
                         .write_text("GENERALIZED BORN:\n"))
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py.MPI"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 4000)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (4000, False))
     mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
     txt = (tmp_path / "g_mmpbsa" / "mmpbsa_per_residue.in").read_text()
     assert "startframe=1, endframe=4000" in txt
@@ -896,7 +896,7 @@ def _gate_unit(tmp_path: Path, monkeypatch, *, mask=":1-2 & !@H=", t_end=300.0,
         (c_eq / f"md{i}.out").write_text(block.format(t=t_end, r=printed[max(i - 2, 0)]))
         (c_eq / f"md{i}_dist.dat").write_text("  0" + " 3.0" * trace_cols + "\n" if trace_cols else "")
     monkeypatch.setattr(gate.pdblib, "solute_residue_count", lambda p: 2)
-    monkeypatch.setattr(gate, "ca_rmsd", lambda *a: rmsd)
+    monkeypatch.setattr(gate, "ca_rmsd", lambda *a: (rmsd, ":1-2@CA"))
     monkeypatch.setattr(gate, "nc_frames", lambda paths: frames)
     fake = types.ModuleType("parmed")
     fake.load_file = lambda *a: types.SimpleNamespace(atoms=[types.SimpleNamespace(charge=charge)])
@@ -958,7 +958,7 @@ def test_mmpbsa_pb_method(tmp_path: Path, monkeypatch) -> None:
         (Path(cwd) / "RESULTS_MMPBSA_PER_RESIDUE.dat").write_text(result_text)
     monkeypatch.setattr(mmpbsa, "_run", fake_run)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py.MPI"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
     result_text = "POISSON BOLTZMANN:\n"
     out = mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
     txt = (tmp_path / "g_mmpbsa" / "mmpbsa_per_residue.in").read_text()
@@ -1089,7 +1089,7 @@ def test_mmpbsa_rerun_rebuilds_the_stripped_topologies(tmp_path: Path, monkeypat
                 "POISSON BOLTZMANN:\n" if cfg["mmpbsa"]["method"] == "pb" else "GENERALIZED BORN:\n")
     monkeypatch.setattr(mmpbsa, "_run", fake_run)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
     mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
     cfg["mmpbsa"]["method"] = "pb"
     mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
@@ -1106,7 +1106,7 @@ def test_interrupted_mmpbsa_rerun_is_not_taken_as_finished(tmp_path: Path, monke
                         lambda *a, **k: {"receptor_mask": ":1", "ligand_mask": ":2"})
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: None)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
     passes = []
 
     def fake_run(cmd, cwd):
@@ -1141,7 +1141,7 @@ def test_mmpbsa_rerun_removes_a_decomposition_that_is_no_longer_requested(tmp_pa
                         lambda *a, **k: {"receptor_mask": ":1", "ligand_mask": ":2"})
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: None)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
 
     def fake_run(cmd, cwd):
         if cmd[0] == "ante-MMPBSA.py":
