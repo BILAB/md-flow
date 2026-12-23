@@ -7,7 +7,7 @@ instead. [pmemd and sander](#pmemd-and-sander) describes how to get pmemd.
 
 Before a restrained sander or pmemd segment, mdflow makes molecules whole and
 places the restrained atoms together in the periodic images used for forces.
-When coordinates move, `run_record.jsonl` records the imaged restart. OpenMM
+When coordinates move, `run_record.jsonl` records the hash of the imaged restart. OpenMM
 applies the same imaging rule to restraints and their traces during the run,
 including in skewed boxes.
 

@@ -44,8 +44,10 @@ below are relative to md-flow 0.3.0.
   (Na⁺, K⁺, Li⁺, Rb⁺, Cs⁺, Cl⁻, Br⁻, F⁻, I⁻) found in the topology. A topology
   without known solvent stops with an error. Masks set in `system.yaml` are used
   as written, and a minimization that finished with the old mask is kept.
-- The final topology keeps the box in which GROMACS placed the ions, and `prepare`
-  checks the number of salt pairs.
+- **Box of the prepared system.** The box was shrunk after the ions were placed, so water
+  overlapped across the periodic boundary and the salt concentration was higher than set.
+  `prepare` now shrinks the box first, removes the overlapping water, and lets GROMACS add
+  the ions in the final box. It checks the number of salt pairs.
 - Distance and angle restraints with sander and pmemd act on the nearest image of the
   atoms, also when a restart holds them in different images. OpenMM's restraint traces
   use all three box vectors.

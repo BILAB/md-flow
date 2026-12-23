@@ -550,6 +550,7 @@ def test_failed_prepare_leaves_no_complex_parm7(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setitem(sys.modules, "parmed", fake)
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setattr(topology, "_run_tleap", fake_tleap)
+    monkeypatch.setattr(topology, "_close_box", lambda top: None)
     monkeypatch.setattr(topology, "_gmx_exec", lambda: (_ for _ in ()).throw(RuntimeError("no gmx")))
     with pytest.raises(RuntimeError, match="no gmx"):
         topology.prepare_topology(cfg, root)

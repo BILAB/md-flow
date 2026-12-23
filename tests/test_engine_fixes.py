@@ -70,6 +70,7 @@ def test_preserve_genion_box_and_positions(tmp_path, water):
     import parmed
     from parmed.amber import Rst7
     from parmed.gromacs import GromacsGroFile
+    from scipy.spatial import cKDTree
 
     box = {"opc": "OPCBOX", "tip3p": "TIP3PBOX", "spce": "SPCBOX", "tip4pew": "TIP4PEWBOX"}[water]
     ion_parameters = "frcmod.ionslm_126_opc" if water == "opc" else f"frcmod.ionsjc_{water}"
@@ -86,6 +87,11 @@ def test_preserve_genion_box_and_positions(tmp_path, water):
     assert positions(rst.coordinates) == positions(gmx.coordinates)
     pairs = int(np.prod(gmx.box[:3]) * 0.15 * 6.02214076e-4 + 0.5)
     assert [sum(r.name == name for r in top.residues) for name in ("Na+", "Cl-")] == [pairs, pairs]
+    # no empty space at the faces, and no overlap across them
+    np.testing.assert_allclose(np.ptp(np.asarray(gmx.coordinates).reshape(-1, 3), axis=0), top.box[:3], atol=1.5)
+    oxygen = np.asarray(rst.coordinates).reshape(-1, 3)[[r.atoms[0].idx for r in top.residues if r.name == "WAT"]]
+    oxygen %= top.box[:3]
+    assert cKDTree(oxygen, boxsize=top.box[:3]).query_pairs(2.45) <= cKDTree(oxygen).query_pairs(2.45)
 
 
 @pytest.mark.parametrize("shape", ["distance_between_molecules", "distance", "angle", "position"])

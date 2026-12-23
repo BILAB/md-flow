@@ -156,6 +156,32 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
     return summary
 
 
+def _close_box(top) -> None:
+    """Shrink the box to the atoms and remove the water that then overlaps at the faces.
+
+    solvateBox leaves about 3 A of empty space between periodic images. The density is then
+    about 0.8 g/cm3, and pmemd on a GPU can stop in the first NPT run because the box shrinks
+    too much.
+    """
+    import numpy as np
+
+    xyz = np.asarray(top.coordinates).reshape(-1, 3)
+    box = np.ptp(xyz, axis=0)
+    water = [r for r in top.residues if r.name == "WAT"]
+    oxygen = xyz[[r.atoms[0].idx for r in water]] - xyz.min(axis=0)
+    removed: set = set()
+    for axis in range(3):
+        opposite = np.flatnonzero(oxygen[:, axis] > box[axis] - 2.5)
+        for i in np.flatnonzero(oxygen[:, axis] < 2.5):
+            if i not in removed:
+                d = oxygen[opposite] - oxygen[i]
+                d -= box * np.round(d / box)
+                removed.update(opposite[(d ** 2).sum(axis=1) < 2.5 ** 2])
+    if removed:
+        top.strip(":" + ",".join(str(water[k].idx + 1) for k in sorted(removed)))
+    top.box = [*box, 90.0, 90.0, 90.0]
+
+
 def _gmx_exec() -> str:
     """Pick the gmx binary: env override, then PATH, else error."""
     if "GMX" in os.environ:
@@ -739,10 +765,11 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     render.render_to("leap_solvate.in.j2", leap_ctx, leap1)
     _run_tleap("leap1.in", a_top)
 
-    # 5. parmed → gro/top
+    # 5. final box, then parmed → gro/top
     _evict_amber_parmed()
     import parmed as pmd  # type: ignore
     amber = pmd.load_file(str(a_top / "solvated.parm7"), str(a_top / "solvated.rst7"))
+    _close_box(amber)
     amber.save(str(a_top / "solvated.gro"), overwrite=True)
     amber.save(str(a_top / "solvated.top"), overwrite=True)
 
@@ -779,7 +806,7 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     pdblib.insert_ter_against_reference(original_pdb, a_top / "ionized.pdb",
                                         a_top / "ionized.pdb", sequence_source=src, source_keys=source_keys)
 
-    # 9. second tleap, no solvateBox (just rebuild box); outputs are checked
+    # 9. second tleap in the box of step 5; outputs are checked
     # before they take the complex.* names the pipeline keys on. Water between two
     # chains of the input now follows the solute, so the Cys have new indices.
     ss_bonds = _disulfide_indices(a_top / "ionized.pdb", disulfides, source_keys)

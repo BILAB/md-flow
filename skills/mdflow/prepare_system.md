@@ -7,7 +7,8 @@
 1. Convert mmCIF to PDB with temporary chain IDs and residue numbers for LEaP.
 2. Save the solute layout for TER reinsertion.
 3. `tleap` solvate → `solvated.parm7 / .rst7`
-4. `parmed` round-trip → `solvated.gro / .top` (so gmx can ionize)
+4. shrink the box to the atoms, remove the water that then overlaps across the
+   faces, and write `solvated.gro / .top` with `parmed` (so gmx can ionize)
 5. `gmx grompp + genion` to add Na⁺/Cl⁻ (or the monovalent ions set as
    `ion_pos` and `ion_neg`) at the requested concentration
 6. `gmx editconf` writes the rebalanced PDB
