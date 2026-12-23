@@ -17,6 +17,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Reject duplicate YAML keys and invalid replica counts, and warn about unused input settings.
 - Run the bundled 1UBQ installation check with AmberTools sander.
 - Document the Antigravity plugin directory that passes strict validation.
+- Run the serial `MMPBSA.py` when `MMPBSA.py.MPI` is installed without a matching `mpi4py`, as in conda-forge AmberTools.
 
 - **The first minimization moved nothing in a system with other solvent names.**
   With `input.parm7` whose water and ions are named HOH, NA and CL, the default

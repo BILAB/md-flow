@@ -10,9 +10,9 @@ mpirun -np N MMPBSA.py.MPI -O -i mmpbsa_per_residue.in -o RESULTS_MMPBSA_PER_RES
 mpirun -np N MMPBSA.py.MPI -O -i mmpbsa_pairwise.in    -o RESULTS_MMPBSA_PAIRWISE.dat    -do DECOMP_MMPBSA_PAIRWISE.dat ...
 ```
 
-`N` is `MDFLOW_MPI_NP`, capped at the frame count. If `MMPBSA.py.MPI` or
-`mpirun` is unavailable (e.g., conda-forge AmberTools, which builds without
-MPI), serial `MMPBSA.py` runs instead. Each pass writes its own results and
+`N` is `MDFLOW_MPI_NP`, capped at the frame count. If `MMPBSA.py.MPI`,
+`mpirun` or a matching `mpi4py` is missing (e.g., conda-forge AmberTools),
+serial `MMPBSA.py` runs instead. Each pass writes its own results and
 decomposition files; `RESULTS_MMPBSA.dat` is a copy of the final pass's results.
 
 ## verify the execution environment

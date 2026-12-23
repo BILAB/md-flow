@@ -261,7 +261,7 @@ def test_mmpbsa_mpi_invocation_caps_at_frames(monkeypatch) -> None:
     if rank > frame count. _mpi_invocation must cap accordingly."""
     from mdflow import mmpbsa
     from mdflow.mmpbsa import _mpi_invocation
-    monkeypatch.setattr(mmpbsa.shutil, "which", lambda b: f"/x/{b}")
+    monkeypatch.setattr(mmpbsa, "_mpi_problem", lambda: None)
 
     os.environ["MDFLOW_MPI_NP"] = "16"
     try:
@@ -276,12 +276,33 @@ def test_mmpbsa_mpi_invocation_caps_at_frames(monkeypatch) -> None:
         assert int(cmd_uncapped[idx + 1]) == 16
     finally:
         os.environ.pop("MDFLOW_MPI_NP", None)
-    # conda-forge AmberTools has no MPI build: the serial MMPBSA.py runs instead
+    # without a working MPI version the serial MMPBSA.py runs instead
+    monkeypatch.undo()
     monkeypatch.setattr(mmpbsa.shutil, "which", lambda b: "/x/MMPBSA.py" if b == "MMPBSA.py" else None)
     assert _mpi_invocation(max_ranks=5) == ["MMPBSA.py"]
     monkeypatch.setattr(mmpbsa.shutil, "which", lambda b: None)
     with pytest.raises(RuntimeError, match="MMPBSA.py"):
         _mpi_invocation()
+
+
+@pytest.mark.parametrize("has_mpi4py", [True, False])
+def test_mmpbsa_mpi_version_needs_mpi4py(tmp_path: Path, monkeypatch, capsys, has_mpi4py: bool) -> None:
+    """The AmberTools of conda-forge has MMPBSA.py.MPI but not mpi4py."""
+    from mdflow.mmpbsa import _mpi_invocation
+
+    (tmp_path / "python").write_text("#!/bin/sh\n" + ("echo ranks 2\n" if has_mpi4py else "exit 1\n"))
+    (tmp_path / "MMPBSA.py.MPI").write_text(f"#!{tmp_path}/python\n")
+    (tmp_path / "MMPBSA.py").write_text("#!/bin/sh\n")
+    (tmp_path / "mpirun").write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
+    for tool in tmp_path.iterdir():
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin:/usr/bin")
+    monkeypatch.setenv("MDFLOW_MPI_NP", "4")
+    if has_mpi4py:
+        assert _mpi_invocation() == ["mpirun", "-np", "4", "MMPBSA.py.MPI"]
+    else:
+        assert _mpi_invocation() == ["MMPBSA.py"]
+        assert "mpi4py is missing" in capsys.readouterr().err
 
 
 def test_cli_init_writes_runnable_skeleton(tmp_path: Path) -> None:

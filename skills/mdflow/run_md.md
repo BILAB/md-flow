@@ -171,7 +171,8 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   See "picking AMBER versions" in `docs/engines.md` for details.
 - **mpi4py in AMBER python**: AmberTools 25 ships `mpi4py`; older AMBER 24
   trees may need a one-time `<AMBERHOME>/miniconda/bin/python -m pip install
-  mpi4py` to make `MMPBSA.py.MPI` work.
+  mpi4py` to make `MMPBSA.py.MPI` work. Without it mdflow runs the serial
+  `MMPBSA.py`.
 - **seeds**: with `md.seed` unset every segment uses `ig=-1` and pmemd draws a
   seed from the clock; the seed it used is recorded in `run_record.jsonl`. Set
   `md.seed` for fixed seeds (each replica, stage and segment gets its own).

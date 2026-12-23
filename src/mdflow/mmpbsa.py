@@ -66,18 +66,36 @@ def changed_inputs(e_mm: Path, fingerprint: Dict) -> List[str] | None:
     return [k for k in fingerprint if old.get(k) != fingerprint[k]]
 
 
+def _mpi_problem() -> str | None:
+    """Why MMPBSA.py.MPI cannot be used here, or None. It needs mpi4py built for the
+    mpirun on PATH; the AmberTools of conda-forge has the script without mpi4py."""
+    script = shutil.which("MMPBSA.py.MPI")
+    if not (script and shutil.which("mpirun")):
+        return "MMPBSA.py.MPI or mpirun not on PATH"
+    with open(script, errors="replace") as handle:
+        interpreter = handle.readline().removeprefix("#!").split()
+    probe = "from mpi4py import MPI; print('ranks', MPI.COMM_WORLD.Get_size())"
+    try:
+        proc = subprocess.run(["mpirun", "-np", "2", *interpreter, "-c", probe],
+                              capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return "mpirun did not start"
+    if "ranks 2" not in proc.stdout:
+        return "mpi4py is missing or belongs to another MPI than mpirun"
+    return None
+
+
 def _mpi_invocation(max_ranks: int | None = None) -> List[str]:
     """Build `mpirun -np N MMPBSA.py.MPI`. If `max_ranks` is given, cap the
     rank count at it — MMPBSA.py.MPI raises `Must have at least as many
-    frames as processors` when ranks exceed available frames.
-    AmberTools on conda-forge (25 and later) is built without MPI and ships only
-    the serial MMPBSA.py, which is used when MMPBSA.py.MPI or mpirun is missing."""
-    if not (shutil.which("MMPBSA.py.MPI") and shutil.which("mpirun")):
+    frames as processors` when ranks exceed available frames. Without a working
+    MPI version the serial MMPBSA.py is used."""
+    problem = _mpi_problem()
+    if problem:
         if not shutil.which("MMPBSA.py"):
             raise RuntimeError("neither MMPBSA.py.MPI nor MMPBSA.py is on PATH; "
                                "source AmberTools' amber.sh")
-        print("[mdflow] mmpbsa: MMPBSA.py.MPI or mpirun not on PATH; running the serial "
-              "MMPBSA.py", flush=True, file=sys.stderr)
+        print(f"[mdflow] mmpbsa: {problem}; running the serial MMPBSA.py", flush=True, file=sys.stderr)
         return ["MMPBSA.py"]
     np = os.environ.get("MDFLOW_MPI_NP")
     if np is None:

@@ -20,7 +20,7 @@ pip install nv-openmm-plugin              # optional: NVIDIA cuPotential (Linux,
 
 ## MPI 版の AmberTools
 
-conda-forge 版の AmberTools は MPI なしでビルドされているため、MM/PBSA の計算にはデフォルトで逐次版の `MMPBSA.py` を使用します。クラスタ上の環境など、`MMPBSA.py.MPI` と `mpirun` を含む AmberTools が `PATH` の上位にあれば、そちらを使用します。
+クラスタの環境のように、`MMPBSA.py.MPI` と `mpirun`、その MPI 用にビルドされた `mpi4py` がそろっていれば、MM/PBSA の計算に `MMPBSA.py.MPI` を使用します。conda-forge 版の AmberTools のようにどれかが欠けている場合は、逐次版の `MMPBSA.py` を使用し、その理由を表示します。
 
 ```bash
 source /path/to/ambertools/amber.sh   # optional: AmberTools with MMPBSA.py.MPI

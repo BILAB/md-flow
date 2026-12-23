@@ -27,9 +27,9 @@ pip install nv-openmm-plugin              # optional: NVIDIA cuPotential (Linux,
 
 ## AmberTools with MPI
 
-conda-forge builds AmberTools without MPI, so MM/PBSA runs the serial
-`MMPBSA.py` by default. An AmberTools build with `MMPBSA.py.MPI` (and `mpirun`)
-earlier on `PATH`, such as a cluster install, is used instead:
+MM/PBSA runs `MMPBSA.py.MPI` if it is on `PATH` together with `mpirun` and an
+`mpi4py` built for that MPI, as in a cluster install. Otherwise, as with the
+AmberTools of conda-forge, it runs the serial `MMPBSA.py` and says why:
 
 ```bash
 source /path/to/ambertools/amber.sh   # optional: AmberTools with MMPBSA.py.MPI
