@@ -8,6 +8,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Validate YAML field and list item types before running MD.
+- Preserve the custom PBS profile in the submission example and warn when `--site` replaces `hpc.site_file`.
+- Resolve bundled site names even when a working directory has the same name.
+- Default MPI ranks to the final CPU allocation and reject explicit ranks above it.
+- Write UGE queue, GPU and parallel environment requests from the site profile.
+- Reclaim prepare locks from stopped local processes and report how to recover a remote lock.
+- Reject duplicate YAML keys and invalid replica counts, and warn about unused input settings.
+- Run the bundled 1UBQ installation check with AmberTools sander.
+- Document the Antigravity plugin directory that passes strict validation.
+
 - **The first minimization moved nothing in a system with other solvent names.**
   With `input.parm7` whose water and ions are named HOH, NA and CL, the default
   mask selected no atom, every atom was fixed, and the stage passed. The default

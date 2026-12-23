@@ -5,6 +5,10 @@ English | [日本語](configuration.ja.md)
 `system.yaml` holds the settings of the MD and of MM/PBSA. `mdflow init NAME`
 writes a starter file to `NAME/system.yaml`.
 
+Write booleans as `true` or `false` without quotes. Integer fields such as
+`replicas` require whole numbers. Number fields also accept integers.
+Write each key once per mapping.
+
 ## minimal system.yaml
 
 ```yaml

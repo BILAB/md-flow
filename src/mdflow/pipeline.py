@@ -8,10 +8,14 @@ With input.parm7 the stages before input.start are skipped: the input coordinate
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import errno
 import json
 import os
-import shutil
+import shlex
 import socket
+import sys
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -329,28 +333,99 @@ def replica_dirs(cfg: Dict, workdir: Path, replica: int | None = None) -> List[P
     return [Path(workdir) / f"rep{r:02d}" for r in range(1, n + 1)]
 
 
+def _process_state(pid: int) -> tuple[str | None, str | None]:
+    """Read the Linux process state and start tick when available."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        return None, None
+    return fields[0], fields[19]
+
+
+def _owner_stopped(owner: Dict) -> bool:
+    pid = owner["pid"]
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    state, start = _process_state(pid)
+    return state == "Z" or bool(start and owner.get("start_tick") and start != owner["start_tick"])
+
+
+def _lock_owner(holder: Path) -> Dict:
+    text = holder.read_text()
+    if holder.name == "holder":
+        host, pid = text.split()
+        return {"host": host, "pid": int(pid)}
+    return json.loads(text)
+
+
 @contextmanager
 def _prepare_lock(a_top: Path, wait_s: float = 10.0, give_up_s: float = 7200.0):
-    """One replica job builds a_top while the others wait for it; mkdir is atomic
-    on NFS where flock can hang."""
+    """One replica builds a_top while the others wait."""
     a_top.mkdir(parents=True, exist_ok=True)
     lock = a_top / ".prepare.lock"
-    waited = 0.0
-    while True:
-        try:
-            lock.mkdir()
+    host, pid = socket.gethostname(), os.getpid()
+    owner = {"host": host, "pid": pid, "started": datetime.now(timezone.utc).isoformat(),
+             "start_tick": _process_state(pid)[1]}
+    for key in ("PBS_JOBID", "SLURM_JOB_ID", "JOB_ID"):
+        if os.environ.get(key):
+            owner["job_id"] = os.environ[key]
             break
-        except FileExistsError:
-            if waited >= give_up_s:
-                raise RuntimeError(f"{lock} held for over {give_up_s:.0f} s; if no prepare is "
-                                   f"running, remove it and resubmit")
-            time.sleep(wait_s)
-            waited += wait_s
-    try:
-        (lock / "holder").write_text(f"{socket.gethostname()} {os.getpid()}\n")
-        yield
-    finally:
-        shutil.rmtree(lock, ignore_errors=True)
+    deadline = time.monotonic() + give_up_s
+    last_message = None
+    # Publish the directory and its owner together. A nonempty lock cannot be replaced.
+    with tempfile.TemporaryDirectory(dir=a_top.parent, prefix=".prepare-") as pending:
+        pending = Path(pending)
+        pending.chmod(a_top.stat().st_mode & 0o777)
+        name = f"holder-{pending.name.removeprefix('.prepare-')}"
+        (pending / name).write_text(json.dumps(owner) + "\n")
+        while True:
+            try:
+                pending.rename(lock)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
+            holder = next(lock.glob("holder*"), None)
+            current = {}
+            try:
+                if holder is not None:
+                    current = _lock_owner(holder)
+            except FileNotFoundError:
+                continue
+            except (PermissionError, ValueError):
+                pass
+            if current.get("host") == host and _owner_stopped(current):
+                # Delete only the owner we checked. Another process may already hold the lock.
+                holder.unlink(missing_ok=True)
+                continue
+            details = (f"{current['host']} PID {current['pid']}" if current
+                       else "an unknown process")
+            if current.get("started"):
+                details += f", started {current['started']}"
+            if current.get("job_id"):
+                details += f", job {current['job_id']}"
+            message = (f"{lock} is held by {details}. After confirming prepare has stopped, "
+                       f"run rm -r -- {shlex.quote(str(lock))}.")
+            if message != last_message:
+                print(f"[mdflow] Waiting: {message}", file=sys.stderr, flush=True)
+                last_message = message
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"Timed out waiting for prepare. {message}")
+            time.sleep(min(remaining, wait_s))
+        try:
+            yield
+        finally:
+            (lock / name).unlink(missing_ok=True)
+            try:
+                lock.rmdir()
+            except OSError as exc:
+                if exc.errno not in (errno.ENOENT, errno.EEXIST, errno.ENOTEMPTY):
+                    raise
 
 
 def run_replicas(cfg: Dict, workdir: Path, from_stage: str = "prepare",

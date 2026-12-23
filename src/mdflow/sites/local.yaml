@@ -11,4 +11,3 @@ conda_init: null
 conda_env: null
 node_select: ""
 extra_pbs_directives: []
-mpi_np_minimize: 4

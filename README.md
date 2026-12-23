@@ -10,13 +10,14 @@ trajectory analysis, native-frame snapshots and a reproducible report.
 MD runs on pmemd, sander or OpenMM, optionally accelerated by NVIDIA cuPotential.
 The Python package, the CLI and the agent skill are all called `mdflow`.
 
-You can check the whole MD path on your machine in a **single command**:
+The bundled 1UBQ example uses CPU sander from the environment in
+`conda-env.yml`. Run this command to check MD through production:
 
 ```bash
 cd examples/1ubq_protein && mdflow run -c system.yaml --to production
 ```
 
-For your own complex:
+For your own complex, use pmemd, the recommended engine for production runs:
 
 ```bash
 mdflow init mysys                 # writes mysys/system.yaml

@@ -79,8 +79,9 @@ What can still stop or mislead a run, and what to do about it.
   `run_record.jsonl` entry matching the current topology and predecessor restart hashes;
   missing or changed proof stops with a stage-specific forced-rerun command.
   `--force` on `mmpbsa` replaces the previous results without archiving them.
-  A `prepare` killed with SIGKILL leaves
-  `a_top/.prepare.lock`; the next run waits 2 h, then reports the lock path.
+- **A prepare lock from another host** needs manual recovery if the owner has
+  stopped. The waiting message names the owner and how to remove the lock.
+  See [HPC submission](hpc.md).
 - **Spaces or shell characters** (`$(`) in the work directory, the gmx path, or a custom file
   name break the submit script, the cpptraj input, and LEaP.
 - **Salt ions count as solvent wherever they are.** The default masks cover the monovalent ions
@@ -95,7 +96,6 @@ What can still stop or mislead a run, and what to do about it.
   parameters for these atom types. Set `mmpbsa.decomp: []` for the binding energy without a
   decomposition, or `mmpbsa.method: pb`.
 - **`mdflow submit` with `site: local`** runs the whole pipeline inside the call and prints at
-  the end; UGE's `-pe` goes through `extra_pbs_directives`; a profile's `mpi_np_minimize: 16`
-  stays when `hpc.ncpus` is lowered.
+  the end.
 - **Each equilibration stage restrains positions to the structure it starts from,** not to
   the minimized one.

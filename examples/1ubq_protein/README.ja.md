@@ -13,7 +13,7 @@ cd examples/1ubq_protein
 mdflow run -c system.yaml --to production
 ```
 
-ワークステーションの GPU 1 枚での所要時間の目安は合計 ~3-5 分です。
+この例では `conda-env.yml` で導入する CPU 版 sander を使います。CPU 2 スレッドを割り当てたテスト環境では、インストール確認に 25.41 秒かかりました（sander は直列版）。
 
 ## mmpbsa の段がない理由
 

@@ -10,11 +10,20 @@ hpc:
 ```
 
 ```bash
-mdflow submit -c system.yaml --site pbs --jobname myrun --dry-run  # writes the script only
-mdflow submit -c system.yaml --site pbs --jobname myrun            # writes + qsubs
+mdflow submit -c system.yaml --jobname myrun --dry-run
+mdflow submit -c system.yaml --jobname myrun
 ```
 
-`submit` はレプリカごとに 1 つのスクリプト `submit_<jobname>_rNN.sh`（内部で `mdflow run ... --replica N` を実行）を生成して投入します。最初に開始されたレプリカのジョブが `a_top/` を作成し、他のジョブは作成が終わるまで待機します。`--site {local,pbs,torque,slurm,uge,<path>}`、`--jobname`、`--from <stage>`、`--to <stage>`、`--replica N`、`--dry-run` に対応しています。walltime に達したジョブは、同じスクリプトを再投入すれば再開できます。投入後は出力ファイルを `tail` するのではなく、キューの状態を定期的に確認してください。
+`submit` はレプリカごとに 1 つのスクリプト `submit_<jobname>_rNN.sh`（内部で `mdflow run ... --replica N` を実行）を生成して投入します。最初に開始されたレプリカのジョブが `a_top/` を作成し、他のジョブは作成が終わるまで待機します。`--site {local,pbs,torque,slurm,uge,<path>}`、`--jobname`、`--from <stage>`、`--to <stage>`、`--replica N`、`--dry-run` に対応しています。
+`--dry-run` を付けると投入前にスクリプトを確認できます。`--site` を付けると `hpc.site_file` が置き換わり、警告が出ます。`system.yaml` のプロファイルを使う場合は `--site` を省いてください。
+
+MPI プロセス数の既定値は、プロファイルと `hpc` の設定を統合した後の `ncpus` です。少ないプロセス数で実行するには、`mpi_np_minimize` に 1 から `ncpus` までの整数を指定します。
+
+UGE では `queue` が `-q` に反映されます。`ngpus` が 1 以上の場合は `uge_gpu_resource` にサイトの GPU 資源名を指定します。`ncpus` が 2 以上の場合は `uge_parallel_env` にサイトの並列環境名を指定します。mdflow はこれらの設定を使って GPU 台数と CPU スロット数を指定します。既存のプロファイルを移行する場合は、対応する指定を `uge_resources` と `extra_pbs_directives` から削除してください。
+
+制限時間に達したジョブは、同じスクリプトで再開できます。`prepare` が強制終了した場合、mdflow は現在のホストでプロセスの停止を確認できれば `a_top/.prepare.lock` を引き継ぎます。別のホストにロックの所有者がいる場合は、待機メッセージに所有者とロックのパスを表示します。プロセスとジョブが停止したことを確認してから、メッセージの削除コマンドを実行して再投入してください。
+
+投入後はキューでジョブの状態を確認してください。
 
 ```bash
 while qstat -u $USER | grep -q '<jobid>'; do sleep 60; done

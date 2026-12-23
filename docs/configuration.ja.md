@@ -4,6 +4,8 @@
 
 `system.yaml` には MD と MM/PBSA の設定を記述します。`mdflow init NAME` を実行すると、雛形が `NAME/system.yaml` に書き出されます。
 
+真偽値は引用符を付けずに `true` または `false` と書きます。`replicas` など整数を求める項目には整数を指定します。小数を指定できる項目には整数も使えます。同じ設定ブロック内で各キーは 1 回だけ指定してください。
+
 ## 最小限の system.yaml
 
 ```yaml

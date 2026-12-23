@@ -564,7 +564,7 @@ def test_site_file_relative_to_system_yaml(tmp_path: Path, monkeypatch) -> None:
 def test_submit_script_passes_workdir(tmp_path: Path) -> None:
     from mdflow.sites.runner import render_submit_script
     for sched in ("pbs", "uge", "local"):
-        txt = render_submit_script({"scheduler": sched}, tmp_path / "run dir",
+        txt = render_submit_script({"scheduler": sched, "ncpus": 1, "ngpus": 0}, tmp_path / "run dir",
                                    tmp_path / "system.yaml")
         assert f"-w '{tmp_path / 'run dir'}'" in txt, sched
 
@@ -983,8 +983,9 @@ def test_schedulers_and_preflight(tmp_path: Path) -> None:
                              tmp_path, cfg_p, replica=3)
     assert "#SBATCH --gres=gpu:2" in s and "#SBATCH --partition=gpu" in s and "--replica 3" in s
     assert SUBMIT_COMMAND["slurm"] == "sbatch" and SUBMIT_COMMAND["torque"] == "qsub"
-    u = render_submit_script({"scheduler": "uge", "uge_resources": ["gpu=1"]}, tmp_path, cfg_p)
-    assert "#$ -l gpu=1" in u and "gpu_1" not in u
+    u = render_submit_script({"scheduler": "uge", "ncpus": 1, "ngpus": 0,
+                              "uge_resources": ["mem_free=4G"]}, tmp_path, cfg_p)
+    assert "#$ -l mem_free=4G" in u
     with pytest.raises(ValueError, match="not supported"):
         render_submit_script({"scheduler": "lsf"}, tmp_path, cfg_p)
     for bad in ("a\nqdel all", "../x", "1run"):
