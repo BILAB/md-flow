@@ -48,8 +48,12 @@ def _ok(payload: Any) -> list[TextContent]:
     return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]
 
 
+class Failure(list):
+    """The content of an answer that reports an error; clients read it as `isError`."""
+
+
 def _err(msg: str) -> list[TextContent]:
-    return [TextContent(type="text", text=json.dumps({"error": msg}, indent=2))]
+    return Failure([TextContent(type="text", text=json.dumps({"error": msg}, indent=2))])
 
 
 SCHEMA_CONFIG = {
@@ -156,6 +160,7 @@ async def call(name: str, args: Dict[str, Any]) -> list[TextContent]:
                 # as `mdflow submit`: stages before input.start do not run
                 skip=tuple(pipeline.STAGES[1:pipeline.STAGES.index(cfgmod.entry_stage(cfg))]),
                 build=not cfg["input"].get("parm7"),
+                gate=cfg["md"]["gate"].get("enabled", True),
             )
             return [TextContent(type="text", text=txt)]
         return _err(f"unknown tool '{name}'")
@@ -175,7 +180,10 @@ def build_server() -> Server:
 
         @server.call_tool()
         async def _call(name: str, args: Dict[str, Any]) -> list[TextContent]:
-            return await call(name, args)
+            out = await call(name, args)
+            if isinstance(out, Failure):
+                raise RuntimeError(out[0].text)      # the SDK answers with isError and this text
+            return out
 
         return server
 
@@ -185,7 +193,8 @@ def build_server() -> Server:
         return ListToolsResult(tools=tools())
 
     async def _on_call(ctx, params) -> CallToolResult:
-        return CallToolResult(content=await call(params.name, dict(params.arguments or {})))
+        out = await call(params.name, dict(params.arguments or {}))
+        return CallToolResult(content=list(out), isError=isinstance(out, Failure))
 
     return Server("mdflow", version=__version__, on_list_tools=_on_list, on_call_tool=_on_call)
 

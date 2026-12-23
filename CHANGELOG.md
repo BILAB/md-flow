@@ -11,19 +11,36 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The first minimization moved nothing in a system with other solvent names.**
   With `input.parm7` whose water and ions are named HOH, NA and CL, the default
   mask selected no atom, every atom was fixed, and the stage passed. The default
-  masks of this stage and of MM/PBSA now cover the water and salt names found in
-  the topology. A topology without known solvent stops with an error. Masks set
-  in `system.yaml` are used as written.
-- **`solvent.ion_pos` / `ion_neg` other than Na⁺/Cl⁻** (K⁺, for example) are
-  renamed for LEaP and included in the default masks.
+  masks of this stage and of MM/PBSA now cover the water and the monovalent ions
+  (Na⁺, K⁺, Li⁺, Rb⁺, Cs⁺, Cl⁻, Br⁻, F⁻, I⁻) found in the topology. A topology
+  without known solvent stops with an error. Masks set in `system.yaml` are used
+  as written, and a minimization that finished with the old mask is kept.
+- **MM/PBSA kept Br⁻ and other salt than Na⁺, K⁺ and Cl⁻ in the receptor.** Results
+  made that way are refused on a resume.
+- **One trajectory was analyzed as three replicas** with `input.start: mmpbsa` if
+  `replicas` was not set. It is now one replica, and the same file for several
+  replicas is an error.
+- **`solvent.ion_pos` / `ion_neg` other than Na⁺/Cl⁻** get the names of their LEaP
+  units. Ions that are not monovalent are refused before anything is built.
+- A box too small for one ion pair at the requested concentration is accepted.
+- **A disulfide between chains with crystal water between them** stopped the second
+  LEaP run.
+- A cofactor in the chain of the ligand can be assigned to the receptor by
+  `mmpbsa.receptor_extra`, which also takes `CHAIN:NUMBER`.
+- A bound water or salt ion can be kept for MM/PBSA by its residue number
+  (`strip_mask: ":WAT,Na+,Cl-,K+&!:305"`). Spaces in the mask are allowed.
+- **The MM/PBSA decomposition of a complex with K⁺, Mn, Fe, Co, Ni or Cu** ended in
+  an unexplained error of MMPBSA.py. The message now gives the reason, and
+  `mmpbsa.decomp: []` computes the binding energy without a decomposition.
 - **The MCP server did not start with the MCP SDK 2.x**, which `conda-env.yml`
   installed. It runs with 1.x and 2.x.
-- `input.trajectory` may lack frame times, as in a trajectory converted from an
-  ASCII one.
-- The submit script asks for cpptraj only if a selected stage runs it;
-  `rest_pr` and `pre_pr` do not.
-- `a_top/prepare_summary.json` records `new_velocities` as the run used it, also
-  if `input.coordinates_only` changed after `prepare`.
+- The MCP server marks a failed call with `isError`.
+- `input.trajectory` may lack frame times, or have times that start over, as in a
+  trajectory converted from an ASCII one or joined from several runs.
+- The submit script asks for cpptraj only if a selected stage or the equilibration
+  gate needs it.
+- Restarts with the same content are refused as starting points of several
+  replicas also when `input.coordinates_only` is removed after `prepare`.
 
 ### Changed
 

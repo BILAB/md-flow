@@ -42,7 +42,7 @@ topology, because the positional-restraint mask is
 `:1-{n_solute_residues} & !@H=`
 ([solute structure in `input.pdb`](configuration.md#solute-structure-in-inputpdb)).
 `n_solute_residues` counts every residue of the topology that is neither water
-nor a salt ion (`Na+`, `Cl-`, `K+`), and `prepare` stops if water or a salt ion
+nor a monovalent salt ion (`Na+`, `Cl-`, `K+` and others), and `prepare` stops if water or a salt ion
 precedes a solute residue.
 
 With `rest_pr`, `pre_pr` or `production`, a restart that holds velocities is
@@ -58,8 +58,10 @@ the top-level `replicas` key (3 by default). A single file is used for every
 replica. With `rest_pr`, `pre_pr` or `production`, a single restart that holds
 velocities would start every replica from the same coordinates and velocities,
 so mdflow stops when `replicas` is 2 or more. In that case, give a list, set
-`input.coordinates_only: true` or set `replicas: 1`. With a single trajectory,
-set `replicas: 1`.
+`input.coordinates_only: true` or set `replicas: 1`. A single trajectory is one
+replica: `replicas` is then 1 unless set, and mdflow stops if the same
+trajectory is given for several replicas. MM/PBSA selects frames by number, so
+the times in the trajectory are not used.
 
 A parm7 carries no chain IDs. `mmpbsa.ligand_mask` therefore takes the place of
 `receptor_chains` and `ligand_chains`, and restraint atoms are written without a

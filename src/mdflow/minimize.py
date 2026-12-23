@@ -14,7 +14,7 @@ from . import pdb as pdblib
 from . import render
 from . import restraints as rlib
 from .completion import check_reuse, completed_prefix, stage_finished
-from .defaults import DEFAULT_MIN
+from .config import is_set
 from .mdstage import (begin_recompute, check_dependencies, check_incomplete,
                       finish_recompute, record_run)
 
@@ -95,23 +95,28 @@ def run_minimize(cfg: Dict, workdir: Path, parm: Path, rst: Path,
     common = {"nmropt": nmropt, "disang": "disang.rst", "dumpave": "dist.dat"}
 
     s1 = dict(cfg["md"]["minimize"]["stage1"])
+    plain_mask = s1["bellymask"]
     if int(s1["ibelly"]) == 1:
         # with every atom fixed, stage 1 would pass without relaxing the solvent
-        default = DEFAULT_MIN["stage1"]["bellymask"]
-        names = pdblib.topology_residue_names(parm)
-        if s1["bellymask"] == default and names and not any(map(pdblib.is_solvent, names)):
+        solvent = pdblib.solvent_names(parm)
+        chosen = is_set(cfg, "md", "minimize", "stage1", "bellymask")
+        if not chosen and not solvent and pdblib.parm_residue_names(parm):
             raise ValueError(f"{parm} has no water or salt-ion residue that mdflow knows, so the first "
                              f"minimisation would move nothing. Set md.minimize.stage1.bellymask to the "
                              f"solvent, or md.minimize.stage1.ibelly: 0")
-        s1["bellymask"] = pdblib.solvent_mask(names, s1["bellymask"], default)
+        if not chosen:
+            s1["bellymask"] = pdblib.solvent_mask(solvent, s1["bellymask"])
     s2 = cfg["md"]["minimize"]["stage2"]
-    inputs = {
-        "min1": render.render("min1.in.j2", {
+
+    def min1_input(bellymask: str) -> str:
+        return render.render("min1.in.j2", {
             **common,
             "maxcyc": s1["maxcyc"], "ncyc": s1["ncyc"], "nstlim": s1["nstlim"],
             "ntpr": s1["ntpr"], "ntwr": s1["ntwr"],
-            "ibelly": s1["ibelly"], "bellymask": s1["bellymask"],
-        }),
+            "ibelly": s1["ibelly"], "bellymask": bellymask,
+        })
+    inputs = {
+        "min1": min1_input(s1["bellymask"]),
         "min2": render.render("min2.in.j2", {
             **common,
             "maxcyc": s2["maxcyc"], "ncyc": s2["ncyc"], "nstlim": s2["nstlim"],
@@ -124,6 +129,13 @@ def run_minimize(cfg: Dict, workdir: Path, parm: Path, rst: Path,
     else:
         check_incomplete(b_min, stage="minimize")
     n_done = 0 if force else completed_prefix(b_min, stems)
+    earlier = min1_input(plain_mask)
+    if n_done and earlier != inputs["min1"] and (b_min / "min1.in").is_file() \
+            and (b_min / "min1.in").read_text() == earlier:
+        # finished before the default mask followed the topology; min2 then moved every atom
+        print(f"[mdflow] min1: kept, although it ran with bellymask {plain_mask!r} and held the rest of the "
+              f"solvent still (now {s1['bellymask']!r})", flush=True, file=sys.stderr)
+        inputs["min1"] = earlier
     check_reuse(b_min, stems[:n_done], inputs, aux, stage="minimize")
     check_dependencies(b_min, stems[:n_done], parm, rst, stage="minimize")
     for name, text in aux.items():

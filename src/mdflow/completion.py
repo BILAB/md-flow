@@ -52,9 +52,10 @@ def trajectory_summary(path: Path, natoms: int, expected_frames: int | None = No
                        need_time: bool = True):
     """Read actual NetCDF records, including filled/truncated/nonfinite coordinates.
 
-    Returns the time of each frame. Without `need_time` a trajectory that holds no
-    times (e.g. converted from an ASCII one) is accepted, and the frame numbers are
-    returned instead."""
+    Returns the time of each frame. Without `need_time` (MM/PBSA of a trajectory from
+    elsewhere, which counts frames) the times are not checked, since a converted
+    trajectory may have none and one joined from several runs may start over; the
+    frame numbers are returned."""
     import numpy as np
     from .analysis import _nc
     with _nc(path) as variables:
@@ -68,7 +69,7 @@ def trajectory_summary(path: Path, natoms: int, expected_frames: int | None = No
             xyz = np.asanyarray(coordinates[start:start + 128])
             if np.ma.is_masked(xyz) or not np.isfinite(xyz).all():
                 raise ValueError(f"Invalid trajectory coordinates: {path}")
-        if "time" not in variables and not need_time:
+        if not need_time:
             return np.arange(1, count + 1, dtype=float)
         if "time" not in variables:
             raise ValueError(f"Trajectory has no native time records: {path}")

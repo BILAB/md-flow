@@ -164,6 +164,16 @@ ENTRY_STAGES = ("minimize", "equilibrate", "rest_pr", "pre_pr", "production", "m
 VELOCITY_STAGES = ("rest_pr", "pre_pr", "production")
 
 
+def is_set(cfg: Dict[str, Any], *keys: str) -> bool:
+    """Whether system.yaml itself gives this key (cfg holds the merged defaults as well)."""
+    node: Any = cfg.get("_user")
+    for key in keys:
+        if not isinstance(node, dict) or node.get(key) is None:
+            return False
+        node = node[key]
+    return True
+
+
 def entry_stage(cfg: Dict[str, Any]) -> str:
     """The stage the input coordinates feed: `input.start` of a parm7 input, else minimize."""
     return (cfg.get("input") or {}).get("start") or "minimize"
@@ -211,10 +221,18 @@ def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> N
         raise ValueError(f"{path}: input.{other} is not read with start: {start}"
                          + ("" if start == "mmpbsa" else "; a trajectory is read only with start: mmpbsa"))
     files = _as_list(inp[wanted])
+    if start == "mmpbsa" and len(files) == 1 and not user_cfg.get("replicas"):
+        cfg["replicas"] = 1            # one trajectory is one sample, whatever the default
     n = int(cfg.get("replicas", 1))
     if isinstance(inp[wanted], (list, tuple)) and len(files) != n:
         raise ValueError(f"{path}: input.{wanted} lists {len(files)} file(s) for replicas: {n}; "
                          f"give one file, or one per replica")
+    if start == "mmpbsa" and n > 1:
+        paths = input_files({"input": inp, "_root": str(path.parent)}, wanted)
+        if len(set(paths)) != n:
+            raise ValueError(f"{path}: replicas: {n} needs {n} different input.trajectory files, got "
+                             f"{len(set(paths))}. The same trajectory counted twice is not a second sample; "
+                             f"for one trajectory set replicas: 1")
     chains = [k for k in ("receptor_chains", "ligand_chains", "receptor_extra")
               if (user_cfg.get("mmpbsa") or {}).get(k)]
     if chains:
@@ -276,9 +294,9 @@ def load_config(path: str | Path) -> Dict[str, Any]:
                 f"{defaults.DEFAULT_FORCEFIELD['water']} files. Set water_box, water_frcmod and ions_frcmod "
                 f"for that water model too (TIP3P: TIP3PBOX, frcmod.tip3p, frcmod.ionsjc_tip3p)")
     decomp = cfg["mmpbsa"]["decomp"]
-    if not isinstance(decomp, list) or not decomp:
-        raise ValueError(f"{path}: mmpbsa.decomp must list at least one decomposition pass "
-                         f"(2 per-residue, 4 pairwise), got {decomp!r}")
+    if not isinstance(decomp, list):
+        raise ValueError(f"{path}: mmpbsa.decomp must be a list of decomposition passes "
+                         f"(2 per-residue, 4 pairwise; [] for none), got {decomp!r}")
     return cfg
 
 

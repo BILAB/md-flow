@@ -38,14 +38,14 @@ mmpbsa:
   method: gb                        # gb | pb
   receptor_chains: [A]              # null = first chain
   ligand_chains: [B]                # null = second chain
-  receptor_extra: [ATP, MG]         # cofactors that belong to receptor
+  receptor_extra: [ATP, MG]         # cofactors that belong to receptor: residue name, or CHAIN:NUMBER ("C:402")
   startframe: 1                     # first md.nc frame to use
   endframe: null                    # null = last frame of the production trajectory
   interval: 1                       # stride
   igb: 8                            # GB model (1, 2, 5, 7, 8)
   saltcon: 0.15                     # M
   radii: mbondi3                    # required for igb=8
-  decomp: [2, 4]                    # 2 = per-residue, 4 = pairwise
+  decomp: [2, 4]                    # 2 = per-residue, 4 = pairwise, [] = none
   strip_mask: ":WAT,Na+,Cl-"        # the default also covers other water and salt names of the topology
   verbose: 1
   keep_files: 0
@@ -55,7 +55,11 @@ mmpbsa:
 preparation and `strip_mask` to resolve final AMBER residue indices, so
 interleaved cofactors need not form a contiguous block. Assign any retained
 cofactors explicitly via their chain or `receptor_extra`, and inspect the
-emitted masks. Partial-residue stripping, overlapping receptor/ligand
+emitted masks. `receptor_extra` wins over the chain, so a cofactor in the chain
+of the ligand can be moved to the receptor. To keep a bound water or salt ion,
+spare it by its residue number in the topology
+(`strip_mask: ":WAT,Na+,Cl-,K+&!:305"`); it joins the receptor. The log lists
+the ions that stay in the complex. Partial-residue stripping, overlapping receptor/ligand
 selections, and retained residues without an unambiguous source-chain mapping
 are rejected.
 
@@ -109,6 +113,11 @@ mmpbsa:
   interval: 10          # every 10th production frame
   decomp: [2]           # per-residue only
 ```
+
+The decomposition stops with `bad atom type` if the complex keeps K⁺, Mn, Fe,
+Co, Ni or Cu, for which sander has no surface parameters. Use `decomp: []`: the
+binding energy is then computed without a decomposition, and only
+`RESULTS_MMPBSA.dat` is written.
 
 ## decomposition output
 

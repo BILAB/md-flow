@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -10,17 +11,33 @@ from pathlib import Path
 from typing import Dict, List
 
 from . import render, pdb as pdblib
-from .analysis import load_topology
-from .defaults import DEFAULT_MMPBSA
+from .analysis import _nc, load_topology
+from .config import is_set
 
 
 def _run(cmd: List[str], cwd: Path) -> None:
+    """Run `cmd`, pass its output on to stderr, and attach the output to the error if it fails."""
     print(f"[mdflow] $ {' '.join(cmd)}", flush=True, file=sys.stderr)
-    subprocess.run(cmd, cwd=str(cwd), check=True,
-                   stdout=sys.stderr, stderr=sys.stderr)
+    seen: List[str] = []
+    with subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as proc:
+        for line in proc.stdout:
+            sys.stderr.write(line)
+            seen.append(line)
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, output="".join(seen))
 
 
 _INPUTS_RECORD = "mmpbsa_inputs.json"
+
+
+def strip_mask(cfg: Dict, parm: Path) -> str:
+    """mmpbsa.strip_mask of system.yaml, or the default for the solvent of this topology.
+    Without spaces, which mean nothing in a mask but end it for ante-MMPBSA.py and cpptraj."""
+    mask = "".join(cfg["mmpbsa"]["strip_mask"].split())
+    if is_set(cfg, "mmpbsa", "strip_mask") or not Path(parm).is_file():
+        return mask
+    return pdblib.solvent_mask(pdblib.solvent_names(parm), mask)
 
 
 def inputs_fingerprint(cfg: Dict, parm: Path, traj: Path) -> Dict:
@@ -34,6 +51,7 @@ def inputs_fingerprint(cfg: Dict, parm: Path, traj: Path) -> Dict:
         return [st.st_size, st.st_mtime_ns]
     # an unset ligand_mask stays out, so that results made before the key existed still match
     settings = {k: v for k, v in cfg["mmpbsa"].items() if not (k == "ligand_mask" and v is None)}
+    settings["strip_mask"] = strip_mask(cfg, parm)
     return {"mmpbsa": json.loads(json.dumps(settings, sort_keys=True, default=str)),
             "parm7": stat(parm), "trajectory": [Path(traj).name, *stat(traj)]}
 
@@ -79,10 +97,8 @@ _DECOMP_SUFFIX = {2: "PER_RESIDUE", 4: "PAIRWISE"}
 
 def trajectory_frames(traj: Path) -> int:
     """Number of frames in an AMBER NetCDF trajectory."""
-    from .topology import _evict_amber_parmed
-    _evict_amber_parmed()
-    from parmed.amber import NetCDFTraj  # type: ignore
-    return int(NetCDFTraj.open_old(str(traj)).frame)
+    with _nc(Path(traj)) as variables:
+        return int(variables["coordinates"].shape[0])
 
 
 def frame_range(mb: Dict, n_traj: int) -> tuple[int, int, int]:
@@ -101,6 +117,23 @@ def frame_range(mb: Dict, n_traj: int) -> tuple[int, int, int]:
     return start, start + (end - start) // interval * interval, interval
 
 
+def _run_mmpbsa_py(cmd: List[str], e_mm: Path, method: str) -> None:
+    """Run MMPBSA.py and check that its results hold the requested model."""
+    try:
+        _run(cmd, cwd=e_mm)
+    except subprocess.CalledProcessError as exc:
+        bad = sorted(set(re.findall(r"bad atom type:\s*(\S+)", exc.output or "")))
+        if not bad:
+            raise
+        raise RuntimeError(f"sander has no surface parameters for the atom type(s) {', '.join(bad)}, which the "
+                           f"energy decomposition needs. Set mmpbsa.decomp: [] in system.yaml for the binding "
+                           f"energy without a decomposition") from exc
+    header = "POISSON BOLTZMANN" if method == "pb" else "GENERALIZED BORN"
+    results = e_mm / cmd[cmd.index("-o") + 1]
+    if header not in results.read_text(errors="replace").upper():
+        raise RuntimeError(f"{results} has no '{header}' section although mmpbsa.method is {method}")
+
+
 def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
                cif_or_pdb: Path | None) -> Dict[str, str]:
     """`cif_or_pdb` is the input structure whose chains name receptor and ligand,
@@ -110,9 +143,7 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
     e_mm.mkdir(parents=True, exist_ok=True)
 
     top = load_topology(parm)
-    mb = {**cfg["mmpbsa"]}
-    mb["strip_mask"] = pdblib.solvent_mask(pdblib.topology_residue_names(parm), mb["strip_mask"],
-                                           DEFAULT_MMPBSA["strip_mask"])
+    mb = {**cfg["mmpbsa"], "strip_mask": strip_mask(cfg, parm)}
     if cif_or_pdb is None:
         masks = pdblib.mmpbsa_masks_from_ligand_mask(top, mb.get("ligand_mask"), mb["strip_mask"])
     else:
@@ -123,6 +154,12 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
             receptor_extra_resnames=mb.get("receptor_extra"),
             topology=top, strip_mask=mb["strip_mask"],
         )
+
+    ions = masks.get("ions") or []
+    if ions:
+        print(f"[mdflow] mmpbsa: {len(ions)} ion(s) stay in the complex: {', '.join(ions[:12])}"
+              f"{', ...' if len(ions) > 12 else ''}. If they are salt, add their names to mmpbsa.strip_mask",
+              flush=True, file=sys.stderr)
 
     method = mb.get("method", "gb")
     if method not in ("gb", "pb"):
@@ -166,6 +203,11 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
     n_frames = (end - start) // interval + 1
     mpi = _mpi_invocation(max_ranks=n_frames)
     outputs: Dict[str, str] = {}
+    if not mb["decomp"]:
+        render.render_to("mmpbsa.in.j2", {**base_ctx, "idecomp": 0}, e_mm / "mmpbsa.in")
+        _run_mmpbsa_py(mpi + ["-O", "-i", "mmpbsa.in", "-o", "RESULTS_MMPBSA.dat.part",
+                              "-sp", str(parm), "-cp", "complex.parm7", "-rp", "receptor.parm7",
+                              "-lp", "ligand.parm7", "-y", str(traj)], e_mm, method)
     for idecomp in mb["decomp"]:
         suffix = _DECOMP_SUFFIX.get(idecomp, f"DECOMP{idecomp}")
         in_name = f"mmpbsa_{suffix.lower()}.in"
@@ -176,25 +218,24 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
         render.render_to("mmpbsa.in.j2",
                          {**base_ctx, "idecomp": idecomp},
                          e_mm / in_name)
-        _run(mpi + ["-O", "-i", in_name,
-                    "-o", results_name,
-                    "-do", decomp_name,
-                    "-sp", str(parm),
-                    "-cp", "complex.parm7",
-                    "-rp", "receptor.parm7",
-                    "-lp", "ligand.parm7",
-                    "-y", str(traj)], cwd=e_mm)
-        header = "POISSON BOLTZMANN" if method == "pb" else "GENERALIZED BORN"
-        if header not in (e_mm / results_name).read_text(errors="replace").upper():
-            raise RuntimeError(f"{e_mm / results_name} has no '{header}' section although "
-                               f"mmpbsa.method is {method}")
+        _run_mmpbsa_py(mpi + ["-O", "-i", in_name,
+                              "-o", results_name,
+                              "-do", decomp_name,
+                              "-sp", str(parm),
+                              "-cp", "complex.parm7",
+                              "-rp", "receptor.parm7",
+                              "-lp", "ligand.parm7",
+                              "-y", str(traj)], e_mm, method)
         outputs[f"results_{suffix.lower()}"] = str(e_mm / results_name)
         outputs[f"decomp_{suffix.lower()}"] = str(e_mm / decomp_name)
     # canonical "RESULTS_MMPBSA.dat" is a copy of the last pass's results
     # (kept for backward compatibility with downstream parsers).
-    last_suffix = _DECOMP_SUFFIX.get(mb["decomp"][-1], f"DECOMP{mb['decomp'][-1]}")
-    shutil.copy2(e_mm / f"RESULTS_MMPBSA_{last_suffix}.dat",
-                 e_mm / "RESULTS_MMPBSA.dat")
+    if mb["decomp"]:
+        last_suffix = _DECOMP_SUFFIX.get(mb["decomp"][-1], f"DECOMP{mb['decomp'][-1]}")
+        shutil.copy2(e_mm / f"RESULTS_MMPBSA_{last_suffix}.dat",
+                     e_mm / "RESULTS_MMPBSA.dat")
+    else:
+        os.replace(e_mm / "RESULTS_MMPBSA.dat.part", e_mm / "RESULTS_MMPBSA.dat")
     render.atomic_write_text(e_mm / _INPUTS_RECORD,
                              json.dumps(inputs_fingerprint(cfg, parm, traj), indent=2) + "\n")
     outputs["results"] = str(e_mm / "RESULTS_MMPBSA.dat")

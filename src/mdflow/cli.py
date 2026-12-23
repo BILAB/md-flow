@@ -267,7 +267,8 @@ def submit(config_path: str, workdir: Optional[str], site_override: Optional[str
                                       replica=r, engine=cfg["md"].get("engine", "pmemd"),
                                       to_stage=to_stage,
                                       nonbonded=cfg["md"]["openmm"]["nonbonded"],
-                                      skip=skip, build=not cfg["input"].get("parm7"))
+                                      skip=skip, build=not cfg["input"].get("parm7"),
+                                      gate=cfg["md"]["gate"].get("enabled", True))
         out_path = wdir / f"submit_{name}.sh"
         atomic_write_text(out_path, script)
         out_path.chmod(0o755)

@@ -6,6 +6,7 @@ Cofactor-agnostic: solvent residue names are filtered against
 from __future__ import annotations
 
 import os
+import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,7 @@ from .defaults import DEFAULT_SOLVENT_RESNAMES
 
 
 SOLVENT_DEFAULT: Set[str] = set(DEFAULT_SOLVENT_RESNAMES)
+WATER_NAMES: Set[str] = {"WAT", "HOH", "SOL", "TIP", "TIP3", "TIP3P", "H2O"}
 
 
 # -----------------------------------------------------------------------------
@@ -64,31 +66,47 @@ def is_solvent(resname: str, solvent_set: Set[str] = SOLVENT_DEFAULT) -> bool:
     return resname in solvent_set
 
 
-def topology_residue_names(parm: str | Path) -> List[str]:
-    """Residue names of an AMBER parm7, read from its RESIDUE_LABEL section alone."""
-    names: List[str] = []
-    inside = False
-    with open(parm, "r", errors="replace") as fh:
-        for line in fh:
-            if line.startswith("%FLAG"):
-                if inside:
-                    break
-                inside = line.split()[1:2] == ["RESIDUE_LABEL"]
-            elif inside and not line.startswith("%"):
-                line = line.rstrip("\n")
-                names += [line[k:k + 4].strip() for k in range(0, len(line), 4) if line[k:k + 4].strip()]
-    return names
+def is_water(residue) -> bool:
+    """Whether a ParmEd residue is one water molecule by its atoms: O, two H, and any extra points."""
+    return sorted(a.atomic_number for a in residue.atoms if a.atomic_number > 0) == [1, 1, 8]
 
 
-def solvent_mask(names: List[str], mask: str, default: str) -> str:
-    """`mask`, extended by the solvent and salt names of the topology that `default` lacks.
+def solvent_names(parm: str | Path) -> Set[str]:
+    """Names of the water and salt residues of an AMBER parm7. If it has no water
+    of a known name, the residues that are water by their atoms count as well."""
+    names = set(parm_residue_names(parm))
+    known = {n for n in names if is_solvent(n)}
+    if known & WATER_NAMES or not names:
+        return known
+    from .analysis import load_topology
+    return known | _unknown_water(load_topology(parm).residues)
 
-    Only the default is extended (HOH, NA, K+, ... of a system built elsewhere or
-    with other salt); a mask set in system.yaml is used as written."""
-    if mask != default:
-        return mask
-    extra = {n for n in names if is_solvent(n)} - set(default.lstrip(":").split(","))
+
+def _unknown_water(residues) -> Set[str]:
+    """Water by its atoms, under a name that `is_solvent` does not know. A topology
+    that also has water of a known name is taken to use the other name on purpose,
+    e.g. for a water that reacts."""
+    if any(r.name in WATER_NAMES for r in residues):
+        return set()
+    return {r.name for r in residues if is_water(r)}
+
+
+def solvent_mask(names: Set[str], default: str) -> str:
+    """The default mask, extended by the solvent and salt `names` of the topology that
+    it lacks (HOH, NA, K+, ... of a system built elsewhere or with other salt)."""
+    extra = set(names) - set(default.lstrip(":").split(","))
     return ",".join([default, *sorted(extra)])
+
+
+def excluded_by_number(mask: str) -> Set[int]:
+    """Residue numbers that a mask spares explicitly, as 7 in ':WAT,K+&!:7'."""
+    out: Set[int] = set()
+    for term in re.findall(r"!\s*\(?\s*:\s*([\d,\s-]+)", mask):
+        for part in term.replace(" ", "").strip(",").split(","):
+            first, _, last = part.partition("-")
+            if first:
+                out |= set(range(int(first), int(last or first) + 1))
+    return out
 
 
 # -----------------------------------------------------------------------------
@@ -123,18 +141,23 @@ def parm_residue_names(parm_path: str | Path) -> List[str]:
     """Residue names of an Amber parm7 (RESIDUE_LABEL), in topology order."""
     names: List[str] = []
     in_block = False
-    for line in Path(parm_path).read_text(errors="replace").splitlines():
-        if line.startswith("%FLAG"):
-            in_block = line.split()[1] == "RESIDUE_LABEL"
-        elif in_block and not line.startswith("%"):
-            names += [line[i:i + 4].strip() for i in range(0, len(line), 4) if line[i:i + 4].strip()]
+    with open(parm_path, "r", errors="replace") as fh:
+        for line in fh:
+            if line.startswith("%FLAG"):
+                if in_block:
+                    break
+                in_block = line.split()[1:2] == ["RESIDUE_LABEL"]
+            elif in_block and not line.startswith("%"):
+                line = line.rstrip("\n")
+                names += [line[i:i + 4].strip() for i in range(0, len(line), 4) if line[i:i + 4].strip()]
     return names
 
 
 def parm_solute_residue_count(parm_path: str | Path) -> int:
     """Residues of a parm7 whose name is not water or a salt ion: the solute count
     of a topology that has no input structure to count it from (input.parm7)."""
-    return sum(1 for name in parm_residue_names(parm_path) if not is_solvent(name))
+    solvent = solvent_names(parm_path)
+    return sum(1 for name in parm_residue_names(parm_path) if name not in solvent)
 
 
 def check_solute_prefix(parm_path: str | Path, n_solute: int) -> None:
@@ -142,8 +165,8 @@ def check_solute_prefix(parm_path: str | Path, n_solute: int) -> None:
     residues of the topology may be a solvent or salt ion. tleap keeps the input order of
     the non-water residues, so a salt ion (NA, CL, K) listed before a ligand in the input
     puts the ion inside the mask and pushes the ligand out of it."""
-    names = parm_residue_names(parm_path)
-    inside = [(i, nm) for i, nm in enumerate(names[:n_solute], start=1) if is_solvent(nm)]
+    names, solvent = parm_residue_names(parm_path), solvent_names(parm_path)
+    inside = [(i, nm) for i, nm in enumerate(names[:n_solute], start=1) if nm in solvent]
     if inside:
         i, nm = inside[0]
         raise ValueError(
@@ -390,14 +413,20 @@ def input_solute_residues(structure_path: str | Path) -> list[dict]:
             continue
         key = (_chain(line), _resseq_field(line), _icode(line), _resname(line))
         if key != previous:
-            residues.append({"chain": key[0].strip(), "name": key[3], "atoms": set()})
+            residues.append({"chain": key[0].strip(), "name": key[3], "atoms": set(),
+                             "number": key[1].strip() + key[2].strip()})
             previous = key
         residues[-1]["atoms"].add(line[12:16].strip())
     return residues
 
 
 def topology_residue_chains(topology, reference: str | Path) -> dict[int, str]:
-    """Map final non-solvent residue indices to source chains, checking identities.
+    """{residue index: source chain} of the non-solvent residues; see `topology_residue_sources`."""
+    return {i: r["chain"] for i, r in topology_residue_sources(topology, reference).items()}
+
+
+def topology_residue_sources(topology, reference: str | Path) -> dict[int, dict]:
+    """Map final non-solvent residue indices to the input residues, checking identities.
 
     LEaP moves crystal waters and appends bulk solvent/ions, while preserving
     solute order. Solvent chain prefixes cannot be recovered by that rule.
@@ -406,7 +435,7 @@ def topology_residue_chains(topology, reference: str | Path) -> dict[int, str]:
     final = [r for r in topology.residues if not is_solvent(r.name)]
     if len(source) != len(final):
         raise ValueError("Input/topology solute residue count differs; cannot map chain identities")
-    chains = {}
+    sources = {}
     for original, residue in zip(source, final):
         names = {atom.name for atom in residue.atoms}
         # LEaP can supply hydrogens and terminal atoms, but cannot remove or
@@ -417,8 +446,9 @@ def topology_residue_chains(topology, reference: str | Path) -> dict[int, str]:
         if not compatible or not heavy.issubset(names):
             raise ValueError(f"Input/topology residue identity differs at {residue.idx + 1}; "
                              "cannot map chain identities")
-        chains[residue.idx + 1] = original["chain"]
-    return chains
+        sources[residue.idx + 1] = original
+    return sources
+
 
 def chain_solute_counts(structure_path: str | Path,
                         solvent_set: Set[str] = SOLVENT_DEFAULT) -> "OrderedDict[str, int]":
@@ -456,7 +486,9 @@ def derive_mmpbsa_masks(
     If receptor/ligand chains are unspecified, the FIRST chain is the receptor
     and the SECOND the ligand. Chains may be listed in any order and need not be
     contiguous; a chain named in both lists, or absent from the structure, is an
-    error.
+    error. `receptor_extra_resnames` puts residues with the receptor whatever
+    their chain: a residue name, or CHAIN:NUMBER for one residue of the input.
+    A water or salt ion that the strip mask spares by number joins the receptor.
     """
     residues = input_solute_residues(structure_path)
     counts = OrderedDict()
@@ -486,11 +518,13 @@ def derive_mmpbsa_masks(
         raise ValueError(f"chain(s) {both} are listed as both receptor and ligand")
 
     if topology is None:
-        layout = [(i, r["chain"], r["name"]) for i, r in enumerate(residues, 1)]
+        layout = [(i, r["chain"], r["name"], r["number"]) for i, r in enumerate(residues, 1)]
     else:
         from parmed.amber.mask import AmberMask
-        chains = topology_residue_chains(topology, structure_path)
-        stripped = AmberMask(topology, strip_mask or ":WAT,HOH,Na+,Cl-").Selection()
+        sources = topology_residue_sources(topology, structure_path)
+        strip_mask = strip_mask or ":WAT,HOH,Na+,Cl-"
+        stripped = AmberMask(topology, strip_mask).Selection()
+        spared = excluded_by_number(strip_mask)
         layout = []
         for residue in topology.residues:
             flags = [bool(stripped[a.idx]) for a in residue.atoms]
@@ -499,19 +533,40 @@ def derive_mmpbsa_masks(
                                  "partial residue stripping is unsupported")
             if all(flags):
                 continue
-            if residue.idx + 1 not in chains:
-                raise ValueError(f"MM/PBSA strip mask retains unmapped solvent/ion residue {residue.idx + 1}")
-            layout.append((len(layout) + 1, chains[residue.idx + 1], residue.name))
+            source = sources.get(residue.idx + 1)
+            if source is None and residue.idx + 1 not in spared:
+                raise ValueError(_kept_solvent(strip_mask, residue))
+            layout.append((len(layout) + 1, *((source["chain"], source["name"], source["number"])
+                                              if source else (rc[0], residue.name, ""))))
 
-    receptor_indices = [i for i, ch, name in layout if ch in rc or name in (receptor_extra_resnames or [])]
-    ligand_indices = [i for i, ch, name in layout if ch in lc]
-    if set(receptor_indices) & set(ligand_indices):
-        raise ValueError("MM/PBSA receptor and ligand selections overlap")
+    extra = [str(x) for x in receptor_extra_resnames or []]
+    absent = [x for x in extra if ":" in x and x not in {f"{ch}:{number}" for _, ch, _, number in layout}]
+    if absent:
+        raise ValueError(f"mmpbsa.receptor_extra {absent}: no such residue (CHAIN:NUMBER) in {structure_path}")
+    moved = {i for i, ch, name, number in layout if name in extra or f"{ch}:{number}" in extra}
+    receptor_indices = [i for i, ch, _, _ in layout if ch in rc or i in moved]
+    ligand_indices = [i for i, ch, _, _ in layout if ch in lc and i not in moved]
     if not receptor_indices or not ligand_indices:
         raise ValueError("MM/PBSA stripping leaves an empty receptor or ligand")
-    if set(receptor_indices) | set(ligand_indices) != {i for i, _, _ in layout}:
+    if set(receptor_indices) | set(ligand_indices) != {i for i, *_ in layout}:
         raise ValueError("MM/PBSA receptor and ligand must cover every retained residue")
-    return _mmpbsa_masks(receptor_indices, ligand_indices, len(layout))
+    masks = _mmpbsa_masks(receptor_indices, ligand_indices, len(layout))
+    if topology is not None:
+        masks["ions"] = _kept_ions(topology, stripped)
+    return masks
+
+
+def _kept_ions(topology, stripped) -> List[str]:
+    """The one-atom residues left after stripping, as 'MG 291'."""
+    return [f"{r.name} {r.idx + 1}" for r in topology.residues
+            if len(r.atoms) == 1 and not stripped[r.atoms[0].idx]]
+
+
+def _kept_solvent(strip_mask: str, residue) -> str:
+    n = residue.idx + 1
+    return (f"mmpbsa.strip_mask {strip_mask!r} keeps the solvent or salt-ion residue {n} ({residue.name}); "
+            f"add its name to mmpbsa.strip_mask, or spare this residue by its number if it belongs to the "
+            f"receptor: ':WAT,Na+,Cl-,{residue.name}&!:{n}'")
 
 
 def _mmpbsa_masks(receptor_indices: List[int], ligand_indices: List[int], n_solute: int) -> Dict:
@@ -545,6 +600,7 @@ def mmpbsa_masks_from_ligand_mask(topology, ligand_mask: str | None, strip_mask:
     stripped = AmberMask(topology, strip_mask).Selection()
     ligand = AmberMask(topology, ligand_mask).Selection()
     receptor_indices, ligand_indices = [], []
+    unknown, spared = _unknown_water(topology.residues), excluded_by_number(strip_mask)
     for residue in topology.residues:
         gone = [bool(stripped[a.idx]) for a in residue.atoms]
         chosen = [bool(ligand[a.idx]) for a in residue.atoms]
@@ -559,9 +615,8 @@ def mmpbsa_masks_from_ligand_mask(topology, ligand_mask: str | None, strip_mask:
                 raise ValueError(f"mmpbsa.ligand_mask {ligand_mask!r} selects residue {residue.idx + 1} "
                                  f"({residue.name}), which mmpbsa.strip_mask {strip_mask!r} removes")
             continue
-        if is_solvent(residue.name):
-            raise ValueError(f"mmpbsa.strip_mask {strip_mask!r} keeps the solvent or salt-ion residue "
-                             f"{residue.idx + 1} ({residue.name}); add its name to mmpbsa.strip_mask")
+        if (is_solvent(residue.name) or residue.name in unknown) and residue.idx + 1 not in spared:
+            raise ValueError(_kept_solvent(strip_mask, residue))
         index = len(receptor_indices) + len(ligand_indices) + 1
         (ligand_indices if all(chosen) else receptor_indices).append(index)
     if not ligand_indices:
@@ -569,4 +624,6 @@ def mmpbsa_masks_from_ligand_mask(topology, ligand_mask: str | None, strip_mask:
     if not receptor_indices:
         raise ValueError(f"mmpbsa.ligand_mask {ligand_mask!r} selects every residue the strip mask "
                          "keeps, so no receptor is left")
-    return _mmpbsa_masks(receptor_indices, ligand_indices, len(receptor_indices) + len(ligand_indices))
+    masks = _mmpbsa_masks(receptor_indices, ligand_indices, len(receptor_indices) + len(ligand_indices))
+    masks["ions"] = _kept_ions(topology, stripped)
+    return masks

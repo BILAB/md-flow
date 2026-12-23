@@ -8,7 +8,8 @@
 2. snapshot original solute layout (`complex_orig.pdb`) for TER reinjection
 3. `tleap` solvate → `solvated.parm7 / .rst7`
 4. `parmed` round-trip → `solvated.gro / .top` (so gmx can ionize)
-5. `gmx grompp + genion` to add Na⁺/Cl⁻ at the requested concentration
+5. `gmx grompp + genion` to add Na⁺/Cl⁻ (or the monovalent ions set as
+   `ion_pos` and `ion_neg`) at the requested concentration
 6. `gmx editconf` writes the rebalanced PDB
 7. column-aware ion / water rename (NA→Na+, CL→Cl-, SOL→WAT)
 8. TER reinjection from source chain breaks and polymer-sequence metadata;
@@ -167,8 +168,9 @@ With `start: rest_pr`, `pre_pr` or `production`, a restart that holds
 velocities is continued from them (`irest=1, ntx=5`). A file without
 velocities, and any file under `input.coordinates_only: true`, starts the first
 segment with `irest=0, ntx=1` and velocities drawn for each replica at the
-temperature of the stage. `a_top/prepare_summary.json` records this as
-`new_velocities`. A single restart that holds velocities would start every
+temperature of the stage. `a_top/prepare_summary.json` records the choice at
+`prepare` as `new_velocities`; `irest` in the input file of the first segment
+shows what the run used. A single restart that holds velocities would start every
 replica from the same coordinates and velocities, so with two or more replicas
 give a list, set `input.coordinates_only: true` or set `replicas: 1`.
 `input.coordinates_only: true` with any other `start` is an error.

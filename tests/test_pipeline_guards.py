@@ -312,14 +312,12 @@ def test_system_yaml_from_an_earlier_init_still_loads(tmp_path: Path) -> None:
     assert load_config(yml)["input"]["pdb"] == "complex.cif"
 
 
-def test_empty_mmpbsa_decomp_is_rejected_at_load(tmp_path: Path) -> None:
-    """`decomp: []` passed validation and then crashed in MM/PBSA, after the two
-    ante-MMPBSA runs, with an IndexError."""
+def test_mmpbsa_decomp_must_be_a_list(tmp_path: Path) -> None:
     import pytest
     from mdflow.config import load_config
     yml = tmp_path / "system.yaml"
-    yml.write_text("input: { pdb: complex.cif }\nmmpbsa: { decomp: [] }\n")
-    with pytest.raises(ValueError, match="mmpbsa.decomp must list at least one"):
+    yml.write_text("input: { pdb: complex.cif }\nmmpbsa: { decomp: 2 }\n")
+    with pytest.raises(ValueError, match="mmpbsa.decomp must be a list"):
         load_config(yml)
 
 

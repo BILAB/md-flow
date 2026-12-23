@@ -221,8 +221,6 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
             if idx > STAGES.index("equilibrate"):
                 _gate_passed()
             new_vel = imported and stage == entry and topology.draws_velocities(cfg, rst, stage)
-            if imported and stage == entry:
-                topology.record_velocities(cfg, a_top, stage)
             track.begin(stage)
             prev = runners[stage](prev, new_vel)
             results[stage] = str(prev)

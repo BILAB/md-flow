@@ -11,8 +11,8 @@
 {% else %}&gb
   igb={{ igb }}, saltcon={{ saltcon }},
 /
-{% endif %}
+{% endif %}{% if idecomp %}
 &decomp
   idecomp={{ idecomp }},
   dec_verbose=0
-/
+/{% endif %}

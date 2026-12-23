@@ -82,9 +82,17 @@ What can still stop or mislead a run, and what to do about it.
   `a_top/.prepare.lock`; the next run waits 2 h, then reports the lock path.
 - **Spaces or shell characters** (`$(`) in the work directory, the gmx path, or a custom file
   name break the submit script, the cpptraj input, and LEaP.
-- **Salt ions count as solvent wherever they are.** The default masks cover Na⁺, K⁺ and Cl⁻
-  by residue name, so an ion of that kind bound in the protein is moved with the solvent in
-  the first minimization and stripped for MM/PBSA. Set the masks yourself to keep it.
+- **Salt ions count as solvent wherever they are.** The default masks cover the monovalent ions
+  (Na⁺, K⁺, Li⁺, Rb⁺, Cs⁺, Cl⁻, Br⁻, F⁻, I⁻) by residue name, so an ion of that kind bound in the
+  protein is moved with the solvent in the first minimization and stripped for MM/PBSA. To keep it
+  for MM/PBSA, spare it by its residue number in the topology, for example
+  `strip_mask: ":WAT,Na+,Cl-,K+&!:305"`. Mg²⁺, Zn²⁺ and other metal ions stay with the receptor,
+  and the log lists every ion that does.
+- **`solvent.ion_pos` and `ion_neg` take these monovalent ions only.** Build a system with other
+  salt elsewhere and give it as `input.parm7`.
+- **The MM/PBSA decomposition stops at K⁺, Mn, Fe, Co, Ni and Cu.** sander has no surface
+  parameters for these atom types. `mmpbsa.decomp: []` computes the binding energy without a
+  decomposition.
 - **`mdflow submit` with `site: local`** runs the whole pipeline inside the call and prints at
   the end; UGE's `-pe` goes through `extra_pbs_directives`; a profile's `mpi_np_minimize: 16`
   stays when `hpc.ncpus` is lowered.
