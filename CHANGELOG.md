@@ -18,6 +18,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Run the bundled 1UBQ installation check with AmberTools sander.
 - Document the Antigravity plugin directory that passes strict validation.
 - Run the serial `MMPBSA.py` when `MMPBSA.py.MPI` is installed without a matching `mpi4py`, as in conda-forge AmberTools.
+- Repair bonds across periodic boundaries before analysis, sampling, and MM/PBSA.
+- Use the nearest periodic image for hydrogen bonds and water bridges.
+- Keep NAC visits, autocorrelation pairs, and bootstrap blocks within continuous segments.
+- Write a separate snapshot topology when atom order or force-field parameters differ.
+- Group MM/PBSA replica averages by solvent model, terms, atom selections, and decomposition.
+- Record unavailable PCA when analysis selects one frame and keep the other measurements.
+- Record zero clusters and noise labels when DBSCAN finds no clusters.
+- Run equilibration checks in paths containing spaces and Unicode characters.
+- Run MM/PBSA in paths containing spaces and Unicode characters.
+- Use an installed font for replica names in plots, or list the names beside numbered labels.
+- Average thermodynamic records inside the selected trajectory time windows.
+- Choose a solute heavy-atom fit for the equilibration gate when the default selects fewer than three atoms.
 
 - **The first minimization moved nothing in a system with other solvent names.**
   With `input.parm7` whose water and ions are named HOH, NA and CL, the default

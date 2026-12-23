@@ -129,6 +129,7 @@ _FIELD_TYPES = {
     "md": {
         "seed": int | None,
         "openmm": {"device_index": int | str | None},
+        "gate": {"rmsd_mask": str},
         "equilibrate": {"dumpfreq": int},
         "rest_pr": {"temp": float | None, "dumpfreq": int},
         "pre_pr": {"temp": float | None, "dumpfreq": int},

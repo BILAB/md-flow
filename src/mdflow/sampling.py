@@ -6,8 +6,9 @@ import shutil
 
 import numpy as np
 
-from .analysis import (AnalysisError, _integer, _json, _reference_coords, _table, atom_indices,
-                       circular_mean, file_hash, load_completed, load_topology, run_cpptraj, subset_topology)
+from .analysis import (AnalysisError, _integer, _json, _reference_coords, _table, atom_indices, atom_mask,
+                       circular_mean, file_hash, imaging_commands, load_completed, load_topology,
+                       run_cpptraj, subset_topology)
 
 METHODS = ("uniform", "cluster", "spread", "rmsd")
 
@@ -79,18 +80,6 @@ def spread_representatives(values: np.ndarray, count: int) -> list[int]:
     return picked
 
 
-def _atom_mask(indices: list[int]) -> str:
-    """An Amber atom-number mask of 0-based topology indices, with runs as ranges."""
-    parts, start = [], None
-    for position, index in enumerate(indices):
-        if start is None:
-            start = index
-        if position + 1 == len(indices) or indices[position + 1] != index + 1:
-            parts.append(str(start + 1) if start == index else f"{start + 1}-{index + 1}")
-            start = None
-    return "@" + ",".join(parts)
-
-
 def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count: int,
                      seed: int, nac_only: bool = False, mask: str | None = None,
                      replicas: list[str] | None = None, clustering: str | None = None,
@@ -127,6 +116,9 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
     if any(option is not None for option in water_options) and None in water_options:
         raise AnalysisError("closest_waters, closest_to and water_mask are given together")
     result, frames = load_completed(analysis_dir)
+    if method == "cluster" and result["pca"].get("status") == "not_available":
+        raise AnalysisError(f"method=cluster needs PCA. {result['pca']['reason']}. "
+                            "Analyze more frames or use method=uniform or spread")
     if nac_only and result.get("nac_definition") is None:
         raise AnalysisError("NAC filtering requested but no NAC definition was analyzed")
     included = [rep["id"] for rep in result["replicas"] if rep["status"] == "included"]
@@ -139,7 +131,11 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
                                 "omit replicas and per_replica")
         if clustering not in result.get("clustering", {}):
             raise AnalysisError(f"No clustering entry {clustering!r} in the analysis")
-        clusters = sorted(result["clustering"][clustering]["clusters"],
+        entry = result["clustering"][clustering]
+        if entry.get("status") == "not_available":
+            raise AnalysisError(f"method=rmsd has no representatives for {clustering!r}. {entry['reason']}. "
+                                "Change the clustering settings or use method=uniform or spread")
+        clusters = sorted(entry["clusters"],
                           key=lambda item: (-item["frames"], item["cluster"]))
         if len(clusters) < count:
             raise AnalysisError(f"Requested {count} snapshots but clustering {clustering!r} has {len(clusters)} clusters")
@@ -231,7 +227,9 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
                     "reference": result["reference"], "imaging": result["imaging"],
                     "fit_mask": result["masks"]["fit"],
                     "reference_processed_sha256": result["artifact_sha256"]["reference.nc"],
-                    "coordinate_processing": "cpptraj autoimage then common-reference fit; no mode displacements",
+                    "coordinate_processing": ("cpptraj periodic bond repair and imaging, then common-reference fit"
+                                              if "periodic" in result["sources"][0] else
+                                              "cpptraj autoimage then common-reference fit"),
                     "cluster_basis": {**result["pca"], "sha256": file_hash(analysis_dir / "pca.json")}
                     if method == "cluster" else None,
                     "rmsd_clustering": {"id": clustering,
@@ -242,12 +240,8 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
                                                    "closest_to, after the analysis imaging"}
                     if solvent else None,
                     "snapshots": []}
-        imaging = result["imaging"]
-        image_command = f"autoimage anchor {imaging['anchor_mask']} origin"
-        for key in ("fixed_mask", "mobile_mask"):
-            if key in imaging:
-                image_command += f" {key[:-5]} {imaging[key]}"
-        pattern, mappings = None, {}
+        imaging = imaging_commands(result["imaging"])
+        shared_topology, mappings, topology_hashes = None, {}, {}
         for index, (frame, reason) in enumerate(zip(chosen, reasons), 1):
             source = result["sources"][frame["source"]]
             directory = output_dir / f"snapshot_{index:03d}"
@@ -256,11 +250,12 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
             (directory / "topology.parm7").symlink_to(topology_path)
             (directory / "reference.nc").symlink_to(analysis_dir / "reference.nc")
             native = frame["frame"]
+            image = imaging if source.get("periodic") else ([] if "periodic" in source else imaging[1:])
             atoms, waters = selected, None
             if solvent:
                 closest = f"closest {closest_waters} {closest_to} solventmask {solvent} first"
                 run_cpptraj(executable, directory, [
-                    "parm topology.parm7", f"trajin source.nc {native} {native}", image_command,
+                    "parm topology.parm7", f"trajin source.nc {native} {native}", *image,
                     f"{closest} closestout closest_imaged.dat name Imaged", "unstrip",
                     f"{closest} noimage closestout closest.dat name Kept"], "closest")
                 found = _table(directory / "closest.dat", closest_waters, 4)
@@ -277,25 +272,30 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
                 waters = [{"topology_residue": residue.idx + 1, "distance_A": distance}
                           for residue, distance in zip(residues, distances.values())]
                 atoms = sorted(set(selected) | {atom.idx for residue in residues for atom in residue.atoms})
-            names = [(top.atoms[i].name, top.atoms[i].residue.name) for i in atoms]
-            if pattern is None:
-                pattern = names
-                subset_topology(top, _atom_mask(atoms) if solvent else mask).save(
-                    str(output_dir / "selected.parm7"), format="amber")
-                if [(a.name, a.residue.name) for a in load_topology(output_dir / "selected.parm7").atoms] != names:
-                    raise AnalysisError("Extracted topology atom mapping is inconsistent")
-            elif names != pattern:
-                raise AnalysisError("The closest waters change the atom order between snapshots; the snapshot "
-                                    "mask must not select non-water atoms that follow a water in the topology")
+            extract_mask = atom_mask(atoms) if solvent else mask
+            topology_file = "selected.parm7"
+            if shared_topology is None or solvent:
+                part = subset_topology(top, extract_mask)
+                # Source residue labels are kept in the atom mapping.
+                labels = {"RESIDUE_NUMBER", "RESIDUE_CHAINID", "RESIDUE_ICODE", "ATOM_NUMBER"}
+                parameters = {key: values for key, values in part.parm_data.items() if key not in labels}
+                if shared_topology is None:
+                    shared_topology = parameters
+                    part.save(str(output_dir / topology_file), format="amber")
+                elif parameters != shared_topology:
+                    topology_file = f"{directory.name}/selected.parm7"
+                    part.save(str(output_dir / topology_file), format="amber")
+            if topology_file not in topology_hashes:
+                topology_hashes[topology_file] = file_hash(output_dir / topology_file)
             mappings[directory.name] = [
                 {"output_atom": i + 1, "topology_atom": native_atom + 1, "name": top.atoms[native_atom].name,
                  "resname": top.atoms[native_atom].residue.name,
                  "topology_residue": top.atoms[native_atom].residue.idx + 1}
                 for i, native_atom in enumerate(atoms)]
             commands = ["parm topology.parm7", "reference reference.nc",
-                        f"trajin source.nc {native} {native}", image_command,
+                        f"trajin source.nc {native} {native}", *image,
                         f"rms Fit {result['masks']['fit']} reference",
-                        f"strip !({_atom_mask(atoms) if solvent else mask})",
+                        f"strip !({extract_mask})",
                         "trajout structure.rst7 restart", "trajout structure.pdb pdb"]
             run_cpptraj(executable, directory, commands, "extract")
             coords = _reference_coords(directory / "structure.rst7", 1, len(atoms))
@@ -307,6 +307,8 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
                            "selection_reason": ("NAC-filtered " if nac_only else "") + reason,
                            "coordinates": f"{directory.name}/structure.rst7",
                            "pdb": f"{directory.name}/structure.pdb",
+                           "topology": topology_file,
+                           "topology_sha256": topology_hashes[topology_file],
                            "coordinate_sha256": file_hash(directory / "structure.rst7"),
                            "pdb_sha256": file_hash(directory / "structure.pdb"),
                            "atoms": len(atoms)})

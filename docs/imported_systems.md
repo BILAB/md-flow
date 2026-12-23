@@ -31,7 +31,7 @@ runs `prepare` and then that stage; the stages between them do not run, and
 | `input.start` | coordinates | stages that run after `prepare` |
 |---|---|---|
 | `minimize` (default) | the system as built | all |
-| `equilibrate` | a minimized structure | equilibration onward. The gate measures the solute CA RMSD from these coordinates |
+| `equilibrate` | a minimized structure | equilibration onward. The gate measures solute RMSD from these coordinates |
 | `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with or without velocities | that stage onward, without the equilibration gate |
 | `mmpbsa` | `input.trajectory` (NetCDF) in place of `input.rst7` | MM/PBSA on that trajectory |
 

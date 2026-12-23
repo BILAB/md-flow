@@ -19,7 +19,7 @@ AMBER 力場を使用し、溶媒和と中和が済んでいる系が必要で�
 | `input.start` | 座標 | `prepare` の後に実行されるステージ |
 |---|---|---|
 | `minimize`（デフォルト） | 構築したままの系 | すべて |
-| `equilibrate` | エネルギー最小化後の構造 | 平衡化以降。gate はこの座標を基準に溶質 CA RMSD を計算します |
+| `equilibrate` | エネルギー最小化後の構造 | 平衡化以降。gate はこの座標を基準に溶質 RMSD を計算します |
 | `rest_pr`、`pre_pr`、`production` | 平衡化済みの系のリスタートファイル（速度の有無は不問） | そのステージ以降。平衡化の判定（gate）は行いません |
 | `mmpbsa` | `input.rst7` の代わりに `input.trajectory`（NetCDF） | そのトラジェクトリに対する MM/PBSA |
 

@@ -42,7 +42,11 @@ not defaults. Replace every selection/window from the actual topology and
 trajectory, and add each included replica. `start`/`end` are inclusive native
 1-based frame numbers. `time_origin_ps` is the time of native frame 1; the loader
 checks native times when present. Select a reference with identical topology;
-fit protein and measure substrate using the same transform. Empty selections,
+fit protein and measure substrate using the same transform. For periodic inputs,
+cpptraj repairs bonds across the box before imaging the reference and the frames.
+Within each replica, supply only trajectories with box data or only trajectories
+without box data.
+Hydrogen bonds and water bridges use the nearest periodic image. Empty selections,
 nonfinite data, inconsistent topology and overlapping windows are errors.
 
 ## Chemistry-specific geometry and NAC
@@ -123,8 +127,8 @@ keep using `nac`.
 `temperature_K` and `nac` with `occurrence: true`. For `nac` and each variant
 it reports:
 
-- The pooled fraction p with a block-bootstrap interval. The hits of each
-  replica are cut into consecutive blocks of `block_frames` frames, and the
+- The pooled fraction p with a block-bootstrap interval. Each continuous
+  segment is cut into blocks of `block_frames` frames, and the
   blocks of all replicas are drawn with replacement, as many as there are,
   `resamples` times. The interval covers the central `confidence` share of the
   resampled fractions
@@ -138,9 +142,9 @@ it reports:
   lasts its number of frames times the frame spacing. `result.json` gives the
   number of visits, the entries into and exits from the NAC, and the mean,
   median and longest dwell, censored visits included; `nac_visits.csv` lists
-  every visit. A visit that
-  touches the first or last analyzed frame is marked as censored, because its
-  full length is unknown. Visits are not estimated for unevenly spaced frames.
+  every visit. A visit touching either end of a segment is censored because its
+  full length is unknown. A gap or change in frame spacing starts a new segment.
+  Segments with one frame have no dwell estimate.
 
 Set `block_frames` well above the statistical inefficiency g of the NAC
 series ([Averages and their errors](#averages-and-their-errors)), which
@@ -290,6 +294,8 @@ with the smallest summed distance to the other frames of its cluster (with
 clustered frame is in `frames.json` and in the `cluster_<id>` column of
 `frames.csv`, the cpptraj output in `clustering_NNN/`, and both reports show a
 table and a plot of the cluster number against time for each entry.
+If DBSCAN assigns every frame to noise, the output records zero clusters,
+labels each selected frame as noise, and gives the reason.
 
 To choose the number of clusters or the cutoff, give several entries and
 compare the Davies–Bouldin index (`dbi`, lower for better separated clusters)
@@ -311,11 +317,10 @@ replicas:
 energy_block_size_records: 100
 ```
 
-The energy records (`NSTEP = …`, before the averages block) whose time lies
-between the first and the last analyzed frame of the replica are written to
-`replica_NNN/thermo.csv` and summarized:
-temperature, total and potential energy, volume and density. Times must
-increase across the listed files.
+The analysis writes the instantaneous MD output records (`NSTEP = …`) inside
+the selected time windows to `replica_NNN/thermo.csv`. It summarizes temperature,
+total and potential energy, volume, and density. Times must increase across
+the listed files. The energy and coordinate output intervals can differ.
 
 ## Existing MM/PBSA outputs
 
@@ -344,8 +349,9 @@ mmpbsa:
     - {id: rep03, status: failed, reason: 'Record the actual failed calculation'}
 ```
 
-Do not pool trajectory frames to manufacture a replica error bar. A single
-global result path is accepted only for a single included replica.
+Replica averages group results by solvent model and settings, energy units and
+terms, receptor and substrate selections, and decomposition. A single global
+result path is accepted only for a single included replica.
 
 The energy terms of the summary (van der Waals, electrostatic, polar and
 non-polar solvation, gas and solvation totals) are read together with
@@ -362,8 +368,9 @@ contributions.
 
 - `correlated_error` is the standard error of a time average within one
   replica, from the statistical inefficiency g of the series: SE = SD √(g/N).
-  g comes from the autocorrelation function, summed until it first drops to
-  zero. The estimate assumes a stationary series much longer than its
+  The autocorrelation uses frame pairs from the same continuous segment.
+  The sum for g stops at the first lag with a nonpositive correlation.
+  The estimate assumes a stationary series much longer than its
   correlation time; a drifting series gives a large g and few effective
   samples, and a constant or very short series is reported as not estimated.
 - `across_replicas` compares replicas: each included replica contributes one
@@ -380,6 +387,8 @@ Block averages remain as a description of time behavior; like the two
 standard errors, they do not establish convergence. RMSF is also given per
 residue (`rmsf_by_residue`), and PCA reports the fraction of the variance each
 retained component explains (`explained_fraction`).
+With one analyzed frame, `pca.json` gives the reason PCA is unavailable.
+Use `--method uniform` to sample that frame.
 
 ## Sampling and delivery
 
@@ -414,16 +423,16 @@ together; it does not combine with `--method rmsd`.
 `--closest-waters N` adds to each snapshot the N water molecules of
 `--water-mask` closest to the atoms of `--closest-to` in that frame (cpptraj
 `closest`, measured from the first atom of each water, the oxygen in AMBER
-water models). Every snapshot then has the same number of atoms with the same
-names in the same order, so that one `selected.parm7` serves all of them, while
-the water molecules differ from frame to frame: the manifest lists the waters
-taken with their distances, and `atom_mapping.json` maps the atoms of each
-snapshot separately. Waters already in the snapshot mask are kept and do not
+water models). The manifest lists the waters selected in each frame and their
+distances. `atom_mapping.json` maps the atoms of each snapshot separately.
+Waters already in the snapshot mask are kept and do not
 count toward N. The command stops when one of the closest waters lies across
 the periodic boundary after imaging; set `imaging.anchor_mask` to atoms at the
 site in that case.
 
-Use `selected.parm7` with `structure.rst7` for MD handoff. The manifest's `atoms`
+Pair each restart with the file in its `topology` field. Snapshots share
+`selected.parm7` when their atom order and parameters match. A snapshot
+with a different atom order or parameters has its own topology. The manifest's `atoms`
 and `atom_mapping.json` index this complete coordinate/topology order, including
 virtual sites. CPPTRAJ's default PDB export omits extra points; treat the PDB as
 a physical-atom visualization export and verify its atom identities against the
@@ -431,6 +440,8 @@ non-virtual topology atoms. Do not pair it directly with the full topology by ro
 See the [CPPTRAJ PDB writer](https://github.com/Amber-MD/cpptraj/blob/master/src/Traj_PDBfile.cpp).
 
 Reports share source data and produce HTML, Markdown and portable assets.
+If no installed font covers the replica names, the plots use labels such as
+`rep1` and the report lists the corresponding names.
 Install the optional `report` dependencies for plotting. Follow
 [assets/report-template.md](assets/report-template.md), inspect each figure,
 and keep observations separate from interpretation. Show excluded/failed

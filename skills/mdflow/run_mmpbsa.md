@@ -14,6 +14,8 @@ mpirun -np N MMPBSA.py.MPI -O -i mmpbsa_pairwise.in    -o RESULTS_MMPBSA_PAIRWIS
 `mpirun` or a matching `mpi4py` is missing (e.g., conda-forge AmberTools),
 serial `MMPBSA.py` runs instead. Each pass writes its own results and
 decomposition files; `RESULTS_MMPBSA.dat` is a copy of the final pass's results.
+For periodic trajectories, cpptraj repairs bonds across box boundaries and
+images the selected frames before MMPBSA.py reads them.
 
 ## verify the execution environment
 

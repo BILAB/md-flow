@@ -22,7 +22,7 @@
 {% endif %}
 <p class="prose muted">Only the included windows contribute to these summaries; coverage alone does not establish independent sampling.</p></section>
 <section id="structure"><h2><span class="sec">02</span>Structural observations</h2>
-{% for plot in plots %}<figure class="plate"><figcaption class="figcap"><span class="fig">Figure {{ loop.index }}</span><h3>{{ plot.title }}</h3><p>{{ plot.caption }}</p></figcaption><img src="{{ plot.data }}" alt="{{ plot.title }}"></figure>{% endfor %}
+{% for plot in plots %}<figure class="plate"><figcaption class="figcap"><span class="fig">Figure {{ loop.index }}</span><h3>{{ plot.title }}</h3><p>{{ plot.caption }}</p></figcaption><img src="{{ plot.data }}" alt="{{ plot.title }}"></figure>{% if loop.first and replica_labels %}{{ table_block(replica_labels) }}{% endif %}{% endfor %}
 {% for table in tables.structure %}{{ table_block(table) }}{% endfor %}
 <p class="prose muted">These figures describe the analyzed frames. The author should relate trends and replica differences to the hypothesis in the interpretation section.</p></section>
 <section id="energy"><h2><span class="sec">03</span>MM/PBSA</h2>{% set mb = result.mmpbsa %}<p class="prose">Status: <strong>{{ mb.status }}</strong>.</p>
