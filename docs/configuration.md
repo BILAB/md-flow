@@ -2,8 +2,20 @@
 
 English | [日本語](configuration.ja.md)
 
-`system.yaml` holds the settings of the MD and of MM/PBSA. The smallest working
-file is in the [README](../README.md#config-minimum).
+`system.yaml` holds the settings of the MD and of MM/PBSA. `mdflow init NAME`
+writes a starter file to `NAME/system.yaml`.
+
+## minimal system.yaml
+
+```yaml
+input: { pdb: complex.cif }
+forcefield: { protein: ff19SB, water: opc, general: gaff2 }
+mmpbsa:
+  receptor_chains: [A]
+  ligand_chains: [B]
+  method: gb             # or pb (Poisson-Boltzmann; settings under mmpbsa.pb)
+hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own profile YAML
+```
 
 ## water models other than OPC
 

@@ -3,7 +3,16 @@
 English | [日本語](engines.ja.md)
 
 pmemd is the default MD engine, and `md.engine` selects `sander` or `openmm`
-instead. The [README](../README.md#install) describes how to get pmemd.
+instead. [pmemd and sander](#pmemd-and-sander) describes how to get pmemd.
+
+## pmemd and sander
+
+The MD engine can be pmemd, sander or OpenMM. pmemd is free for non-commercial
+use; sander and OpenMM are free and open source. To use pmemd, the default
+engine, install it from <https://ambermd.org/GetAmber.php> and source its
+`amber.sh`. If `md.engine` is not set and pmemd is missing, mdflow stops and
+says so. `md.engine: sander` runs AmberTools' `sander` on CPU instead, but it is
+slow and not recommended except for tests and small systems.
 
 ## OpenMM installation
 
