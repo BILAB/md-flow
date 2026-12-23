@@ -14,7 +14,7 @@ mdflow run -c system.yaml --to production
 ```
 
 The example uses CPU sander from the environment in `conda-env.yml`.
-The installation check took 25.41 seconds on a test machine with two CPU
+The installation check took about 25 seconds on a test machine with two CPU
 threads available (serial sander).
 
 ## Reason for omitting the mmpbsa stage

@@ -4,78 +4,11 @@ All notable changes to this project will be documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] — 2026-12-24
 
-### Fixed
-
-- Validate YAML field and list item types before running MD.
-- Preserve the custom PBS profile in the submission example and warn when `--site` replaces `hpc.site_file`.
-- Resolve bundled site names even when a working directory has the same name.
-- Default MPI ranks to the final CPU allocation and reject explicit ranks above it.
-- Write UGE queue, GPU and parallel environment requests from the site profile.
-- Reclaim prepare locks from stopped local processes and report how to recover a remote lock.
-- Reject duplicate YAML keys and invalid replica counts, and warn about unused input settings.
-- Run the bundled 1UBQ installation check with AmberTools sander.
-- Document the Antigravity plugin directory that passes strict validation.
-- Run the serial `MMPBSA.py` when `MMPBSA.py.MPI` is installed without a matching `mpi4py`, as in conda-forge AmberTools.
-- Repair bonds across periodic boundaries before analysis, sampling, and MM/PBSA.
-- Use the nearest periodic image for hydrogen bonds and water bridges.
-- Keep NAC visits, autocorrelation pairs, and bootstrap blocks within continuous segments.
-- Write a separate snapshot topology when atom order or force-field parameters differ.
-- Group MM/PBSA replica averages by solvent model, terms, atom selections, and decomposition.
-- Record unavailable PCA when analysis selects one frame and keep the other measurements.
-- Record zero clusters and noise labels when DBSCAN finds no clusters.
-- Run equilibration checks in paths containing spaces and Unicode characters.
-- Run MM/PBSA in paths containing spaces and Unicode characters.
-- Use an installed font for replica names in plots, or list the names beside numbered labels.
-- Average thermodynamic records inside the selected trajectory time windows.
-- Choose a solute heavy-atom fit for the equilibration gate when the default selects fewer than three atoms.
-- Preserve the GROMACS ion placement box and coordinates in the final AMBER files and verify the salt pair count.
-- Image restrained sander and pmemd starting coordinates while preserving restart velocities, box and time.
-- Use all three box vectors for OpenMM distance and angle traces.
-- Require the recorded MD engine to match the current setting before reusing a segment.
-- Reject duplicate replica restarts by comparing coordinates, velocities and box.
-- Start OpenMM runs that draw new velocities at 0 ps and preserve the restart time when continuing.
-- Resolve mmCIF disulfides by the original residue number and insertion code, including numbers above 9999.
-- Check chain prefixes of restraint selectors against full mmCIF chain IDs.
-- Accept full mmCIF chain IDs when splitting the MM/PBSA receptor and ligand.
-- Concatenate production trajectories in directories whose paths contain spaces.
-
-- **The first minimization moved nothing in a system with other solvent names.**
-  With `input.parm7` whose water and ions are named HOH, NA and CL, the default
-  mask selected no atom, every atom was fixed, and the stage passed. The default
-  masks of this stage and of MM/PBSA now cover the water and the monovalent ions
-  (Na⁺, K⁺, Li⁺, Rb⁺, Cs⁺, Cl⁻, Br⁻, F⁻, I⁻) found in the topology. A topology
-  without known solvent stops with an error. Masks set in `system.yaml` are used
-  as written, and a minimization that finished with the old mask is kept.
-- **MM/PBSA kept Br⁻ and other salt than Na⁺, K⁺ and Cl⁻ in the receptor.** Results
-  made that way are refused on a resume.
-- **One trajectory was analyzed as three replicas** with `input.start: mmpbsa` if
-  `replicas` was not set. It is now one replica, and the same file for several
-  replicas is an error.
-- **`solvent.ion_pos` / `ion_neg` other than Na⁺/Cl⁻** get the names of their LEaP
-  units. Ions that are not monovalent are refused before anything is built.
-- A box too small for one ion pair at the requested concentration is accepted.
-- **A disulfide between chains with crystal water between them** stopped the second
-  LEaP run.
-- **MM/PBSA of a ligand in the chain of the protein** was not possible with
-  `input.pdb`. `mmpbsa.ligand_mask` now works there too.
-- A cofactor in the chain of the ligand can be assigned to the receptor by
-  `mmpbsa.receptor_extra`, which also takes `CHAIN:NUMBER`.
-- A bound water or salt ion can be kept for MM/PBSA by its residue number
-  (`strip_mask: ":WAT,Na+,Cl-,K+&!:305"`). Spaces in the mask are allowed.
-- **The GB decomposition of a complex with K⁺, Mn, Fe, Co, Ni or Cu** ended in an
-  unexplained error of MMPBSA.py. The message now gives the reason, and
-  `mmpbsa.decomp: []` computes the binding energy without a decomposition.
-- **The MCP server did not start with the MCP SDK 2.x**, which `conda-env.yml`
-  installed. It runs with 1.x and 2.x.
-- The MCP server marks a failed call with `isError`.
-- `input.trajectory` may lack frame times, or have times that start over, as in a
-  trajectory converted from an ASCII one or joined from several runs.
-- The submit script asks for cpptraj only if the equilibration gate or the join of
-  several production segments needs it.
-- Restarts with the same content are refused as starting points of several
-  replicas also when `input.coordinates_only` is removed after `prepare`.
+First release under the name `mdflow`. It continues md-flow, whose releases 0.2.0
+and 0.3.0 were withdrawn, and the version number starts again at 0.1.0. The changes
+below are relative to md-flow 0.3.0.
 
 ### Changed
 
@@ -83,15 +16,83 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the name of the package and the CLI. GitHub redirects the old address. If you
   copied `skills/md-flow` or installed the `md-flow` plugin, remove it and
   install `mdflow`.
-- Documentation: the README keeps the overview, the installation, a first run
-  and a list of pages. The details moved to pages under `docs/` (running the
-  pipeline, configuration, systems built elsewhere, engines and AMBER builds,
-  HPC submission, trajectory analysis, scope and known limits, agent skills and
-  MCP), and four figures show the workflow, the restraints of each stage, the
-  output directories and `input.start`. The source distribution and
-  `share/mdflow` of the wheel include `docs/`.
+- `system.yaml` is checked more strictly. A value of the wrong type, a key written
+  twice or an invalid number of replicas is an error, and an unused `input` setting
+  gives a warning.
+- A finished segment is reused only if it ran with the `md.engine` set now.
+- The number of MPI ranks defaults to the CPUs of the job. A larger number is refused.
+- The 1UBQ example runs with sander from AmberTools, without a GPU or pmemd.
+- The README keeps the overview, the installation and a first run. The details are on
+  pages under `docs/`, which the source distribution and the wheel include.
 
-## [0.3.0] — 2026-12-11
+### Fixed: results that can differ from md-flow 0.3.0
+
+- **Trajectories written across the periodic boundary.** Bonds are repaired before the
+  analysis, the sampling and MM/PBSA. Broken molecules could enter MM/PBSA before.
+- Hydrogen bonds and water bridges use the nearest periodic image.
+- Visits, autocorrelation and bootstrap blocks of the reactive-geometry analysis no
+  longer run across the gap between two time windows, and averages of temperature and
+  energy use only the records inside the windows.
+- **MM/PBSA kept Br⁻ and other salt than Na⁺, K⁺ and Cl⁻ in the receptor.** Results
+  made that way are refused on a resume.
+- MM/PBSA averages over replicas combine only results with the same solvent model,
+  terms, selections and decomposition.
+- **The first minimization moved nothing in a system with other solvent names.**
+  With `input.parm7` whose water and ions are named HOH, NA and CL, the default
+  mask selected no atom, every atom was fixed, and the stage passed. The default
+  masks of this stage and of MM/PBSA now cover the water and the monovalent ions
+  (Na⁺, K⁺, Li⁺, Rb⁺, Cs⁺, Cl⁻, Br⁻, F⁻, I⁻) found in the topology. A topology
+  without known solvent stops with an error. Masks set in `system.yaml` are used
+  as written, and a minimization that finished with the old mask is kept.
+- The final topology keeps the box in which GROMACS placed the ions, and `prepare`
+  checks the number of salt pairs.
+- Distance and angle restraints with sander and pmemd act on the nearest image of the
+  atoms, also when a restart holds them in different images. OpenMM's restraint traces
+  use all three box vectors.
+- OpenMM runs that draw new velocities start at 0 ps, as in AMBER.
+- A sampled frame gets its own topology if the parameters of its atoms differ.
+- **One trajectory was analyzed as three replicas** with `input.start: mmpbsa` if
+  `replicas` was not set. It is now one replica, and the same file for several
+  replicas is an error.
+
+### Fixed: runs that stopped
+
+- MM/PBSA uses the serial `MMPBSA.py` if `mpi4py` is missing, as in AmberTools from
+  conda-forge.
+- **The MCP server did not start with the MCP SDK 2.x**, which `conda-env.yml`
+  installed. It runs with 1.x and 2.x and marks a failed call with `isError`.
+- **MM/PBSA of a ligand in the chain of the protein** was not possible with
+  `input.pdb`. `mmpbsa.ligand_mask` now works there too.
+- **The GB decomposition of a complex with K⁺, Mn, Fe, Co, Ni or Cu** ended in an
+  unexplained error of MMPBSA.py. The message now gives the reason, and
+  `mmpbsa.decomp: []` computes the binding energy without a decomposition.
+- A cofactor in the chain of the ligand can be assigned to the receptor by
+  `mmpbsa.receptor_extra`, which also takes `CHAIN:NUMBER`.
+- A bound water or salt ion can be kept for MM/PBSA by its residue number
+  (`strip_mask: ":WAT,Na+,Cl-,K+&!:305"`). Spaces in the mask are allowed.
+- mmCIF chain names of several characters, disulfides of residues above 9999 or with
+  insertion codes, and disulfides between chains with crystal water between them are
+  prepared. `a_top/residue_map.json` maps the residues of an mmCIF input to the topology.
+- `solvent.ion_pos` and `ion_neg` other than Na⁺ and Cl⁻ get the names of their LEaP
+  units, and ions that are not monovalent are refused before anything is built. A box
+  too small for one ion pair is accepted.
+- The equilibration gate, the join of production segments and MM/PBSA work in paths
+  with spaces and characters outside ASCII.
+- The gate fits a peptide or nucleic acid with fewer than three Cα atoms by its heavy
+  atoms. `md.gate.rmsd_mask` sets the atoms.
+- PCA of a single frame and a clustering without clusters are reported, and the rest of
+  the analysis is written.
+- Plots use an installed font that has the characters of the replica names, or numbers.
+- `input.trajectory` may lack frame times, or have times that start over.
+- Restarts with the same coordinates, velocities and box are refused as starting points
+  of several replicas even if the files differ in title or time.
+- The submit script asks for cpptraj only if a stage needs it, writes the queue, GPU and
+  parallel environment of UGE, and finds a bundled site profile even if a directory has
+  the same name. `--site` gives a warning if it replaces `hpc.site_file`.
+- A lock left by a stopped `prepare` on the same machine is removed. For another machine,
+  the message says how to remove it.
+
+## md-flow 0.3.0 — 2026-12-11
 
 ### Added
 
@@ -130,7 +131,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `mdflow-mcp` stopped at start with `'Server' object has no attribute
   'list_tools'`. The extra now requires `mcp>=1.0,<2`.
 
-## [0.2.0] — 2026-12-10
+## md-flow 0.2.0 — 2026-12-10
 
 ### Added
 
@@ -442,7 +443,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `production` imported its own duplicate copy of the engine logic; it now shares
   `equilibrate._engine()` so the two cannot drift.
 
-## [0.1.0] — 2026-05-12 (initial)
+## md-flow 0.1.0 — 2026-05-12 (initial)
 
 First public-ready release.
 
@@ -494,5 +495,4 @@ no-op when `$AMBERHOME` unset, CLI `init` + `--with-cofactor` integration.
   MD are explicitly out of scope (use OpenMM via the `molecular-dynamics`
   skill or `gmx_MMPBSA` instead — see README).
 
-[0.3.0]: https://github.com/BILAB/mdflow/releases/tag/v0.3.0
-[0.2.0]: https://github.com/BILAB/mdflow/releases/tag/v0.2.0
+[0.1.0]: https://github.com/BILAB/mdflow/releases/tag/v0.1.0
