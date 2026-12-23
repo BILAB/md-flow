@@ -13,7 +13,7 @@ cd examples/1ubq_protein
 mdflow run -c system.yaml --to production
 ```
 
-この例では `conda-env.yml` で導入する CPU 版 sander を使います。CPU 2 スレッドを割り当てたテスト環境では、インストール確認に 約 25 秒かかりました（sander は直列版）。
+この例では `conda-env.yml` で導入する CPU 版 sander を使います。CPU 2 スレッドを割り当てたテスト環境では、インストール確認に約 25 秒かかりました（sander は直列版）。
 
 ## mmpbsa の段がない理由
 

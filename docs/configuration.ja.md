@@ -24,7 +24,7 @@ mmCIF 入力では、`receptor_chains` と `ligand_chains` に元の鎖 ID を�
 ## OPC 以外の水モデル
 
 `forcefield.water` に `opc` 以外を指定する場合は、`water_box`、`water_frcmod`、`ions_frcmod` の設定も必要です（TIP3P なら `TIP3PBOX`、`frcmod.tip3p`、`frcmod.ionsjc_tip3p`）。これらを省略すると水ボックスとイオンのパラメータが OPC のままになってしまうため、mdflow は設定の読み込み時に停止します。
-最終トポロジーとリスタートには、GROMACS がイオンを加えたときの周期箱と原子座標を引き継ぎます。塩のイオン対の数は、その体積と濃度から求めた値を最も近い整数に丸めた値です。
+最終トポロジーとリスタートには、GROMACS がイオンを加えたときの周期箱と原子座標を引き継ぎます。塩のイオン対の数は、その箱の体積と濃度から求めた値を、最も近い整数に丸めたものです。
 
 ## `input.pdb` には溶質の構造を指定
 
