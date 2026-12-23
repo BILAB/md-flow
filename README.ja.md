@@ -2,9 +2,52 @@
 
 [English](README.md) | 日本語
 
-酵素–基質複合体を対象とした、AMBER 力場による分子動力学（MD）ツールです。MD は pmemd、sander、OpenMM のいずれかで実行でき、NVIDIA cuPotential による高速化も可能です。トラジェクトリ解析、MM/PBSA、元フレームからのスナップショット採取、再現可能な報告書の作成にも対応しています。公開している agent skill は **md-flow**、Python パッケージと CLI は `mdflow` です。構造予測とドッキングは別 skill の **enzy-rx-pair** が扱います。MD には `system.yaml` を、解析には原子マスク・トラジェクトリ区間・化学種固有の基準を明示した `analysis.yaml` を使います。
-
 <img src="docs/figures/overview.ja.svg" alt="mdflow run は system.yaml と構造（CIF または PDB）、または別のツールで構築した parm7 と rst7 を読み込む。prepare が溶媒和と中和を行った系を a_top に 1 回だけ構築する。続いて、独立した 3 つのレプリカのそれぞれで、minimize、equilibrate、平衡化の判定（gate）、rest_pr（最大強度の拘束、50 ns）、pre_pr（拘束を段階的に解除、約 10 ns）、production（拘束なし、200 ns）、mmpbsa が実行される。rest_pr と pre_pr は拘束を設定した場合のみ実行され、MD エンジンは pmemd、sander、OpenMM のいずれか。mdflow analyze、mdflow sample、mdflow report が、production のトラジェクトリと analysis.yaml から解析結果、スナップショット、report.html を作る。">
+
+**md-flow** は、酵素–基質複合体の **AMBER 力場による分子動力学（MD）** を、1 つの構造と 1 つの `system.yaml` から実行します。続けて、**MM/PBSA** による結合エネルギーの計算、トラジェクトリの解析、元フレームのスナップショットの採取、再現可能な報告書の作成までを行います。MD は pmemd、sander、OpenMM のいずれかで実行し、NVIDIA cuPotential による高速化も可能です。Python パッケージと CLI は `mdflow`、agent skill は `md-flow` です。
+
+MD の全行程が手元の環境で動くことを、**1 つのコマンド**で確認できます。
+
+```bash
+cd examples/1ubq_protein && mdflow run -c system.yaml --to production
+```
+
+自分の複合体では、次のように実行します。
+
+```bash
+mdflow init mysys                 # writes mysys/system.yaml
+cp my_complex.cif mysys/complex.cif  # drop your structure
+mdflow run -c mysys/system.yaml --to production  # MD for every replica
+mdflow status -c mysys/system.yaml
+```
+
+`mdflow run` は系を 1 回だけ構築し、独立した 3 つのレプリカのそれぞれで、下のステージを順に実行します。各ステージは前のステージの最終リスタートファイルから開始します。
+
+**prepare → minimize → equilibrate → rest_pr → pre_pr → production → mmpbsa**
+
+| ステージ | ディレクトリ | 内容 | デフォルトの長さ |
+|---|---|---|---|
+| `prepare` | `a_top/` | 複合体を溶媒和・中和する（tleap、`gmx genion`）。全レプリカで 1 回だけ | |
+| `minimize` | `b_min/` | 2 段階のエネルギー最小化 | |
+| `equilibrate` | `c_eq/` | 300 K への NVT 昇温、位置拘束を段階的に弱める NPT、平衡化の判定（gate） | 1 ns |
+| `rest_pr` | `d_rest_pr/` | 設定した拘束を最大強度でかけた MD | 50 ns |
+| `pre_pr` | `e_pre_pr/` | 拘束の段階的な解除：拘束の力の定数に 1 から 0.01 までの係数を掛ける | 約 10 ns |
+| `production` | `f_pr/` | 拘束なしの MD | 200 ns |
+| `mmpbsa` | `g_mmpbsa/` | MM/PBSA（GB または PB）と、残基ごと・残基ペアごとのエネルギー分解 | |
+
+`rest_pr` と `pre_pr` は拘束を設定した場合のみ実行されます。
+
+## 機能
+
+- CIF または PDB の構造から開始できるほか、別のツールで構築した `parm7` と `rst7` からも開始できます（[別のツールで構築した系](docs/imported_systems.ja.md)）。
+- 距離と角度の拘束を `rest_pr` まで最大強度で保ち、拘束なしの production の前に段階的に解除します（[設定](docs/configuration.ja.md)）。
+- 平衡化の結果を判定基準（gate）で確認し、中断した実行は同じコマンドで再開できます（[パイプラインの実行](docs/running.ja.md)）。
+- MD エンジンには pmemd、sander、OpenMM を選択でき、NVIDIA cuPotential も使えます（[エンジンと AMBER のビルド](docs/engines.ja.md)）。
+- レプリカごとに 1 つのジョブを、local、PBS、TORQUE、Slurm、UGE に投入できます（[HPC への投入](docs/hpc.ja.md)）。
+- 原子マスク、トラジェクトリ区間、化学種固有の基準を明示した `analysis.yaml` から、トラジェクトリの解析、元フレームの採取、HTML の報告書の作成を行います（[トラジェクトリ解析と報告書](docs/analysis.ja.md)）。
+- 同梱の skill と MCP サーバを使って、AI エージェントにワークフローを実行させることができます（[agent skill](#agent-skill)）。
+
+ドキュメントの全ページは [docs/index.ja.md](docs/index.ja.md) にあります。
 
 ## インストール
 
@@ -16,55 +59,27 @@ conda activate mdflow
 pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optional
 ```
 
-`conda-env.yml` を使うと、AmberTools（tleap、antechamber、cpptraj、sander、MMPBSA.py）と GROMACS（`gmx`、`prepare` でのイオン配置に使用）がインストールされます。
+`conda-env.yml` を使うと、AmberTools（tleap、antechamber、cpptraj、sander、MMPBSA.py）と GROMACS（`gmx`、`prepare` でのイオン配置に使用）がインストールされます。デフォルトの MD エンジンの pmemd は、<https://ambermd.org/GetAmber.php> から別にインストールします。pmemd、sander、OpenMM については[エンジンと AMBER のビルド](docs/engines.ja.md)を参照してください。
 
-MD の実行エンジンには pmemd、sander、OpenMM を選択できます。pmemd は非商用の利用なら無料、sander と OpenMM は無料のオープンソースです。デフォルトの MD エンジンの pmemd を利用する場合、<https://ambermd.org/GetAmber.php> からインストールして、その `amber.sh` を source してください。`md.engine` が未指定かつ pmemd が無い場合、mdflow はその旨を示して停止します。`md.engine: sander` を指定すると、代わりに AmberTools の `sander` を CPU で実行できますが、速度が遅いため、テストと小さな系以外には非推奨です。
+[`examples/`](examples/) には、インストール確認用の系（`1ubq_protein/`、ユビキチン、タンパク質のみ）と、タンパク質–リガンド系のワークフロー（`trypsin_benzamidine/`、GAFF2 + ABCG2 によるリガンド準備）があります。
 
-OpenMM、MPI 版の AmberTools、AMBER バージョンの選び方は[エンジンと AMBER のビルド](docs/engines.ja.md)を参照してください。
+## CLI のサブコマンド
 
-## クイックスタート
-
-```bash
-mdflow init mysys                 # writes mysys/system.yaml
-cp my_complex.cif mysys/complex.cif  # drop your structure
-mdflow run -c mysys/system.yaml --to production  # MD for every replica
-mdflow status -c mysys/system.yaml
-```
-
-デフォルトの実行手順は minimize → equilibrate → rest_pr（最大強度の拘束で 50 ns）→ pre_pr（拘束を段階的に解除、約 10 ns）→ production（200 ns、拘束なし）です。1 つのトポロジーから作成した独立な 3 レプリカで実行します。rest_pr と pre_pr は拘束を設定した場合のみ実行されます。各ステージは前ステージの最終リスタートファイルから開始します。
-
-各ステージと出力ディレクトリ、平衡化の判定（gate）、再開、実行の監視は[パイプラインの実行](docs/running.ja.md)を参照してください。
-
-すぐに使えるサンプルは [`examples/`](examples/) を参照してください。インストール確認用の系（`1ubq_protein/`、ユビキチン／タンパク質のみ）と、実践的なタンパク質–リガンド系のワークフロー（`trypsin_benzamidine/`、GAFF2 + ABCG2 によるリガンド準備）の両方をパッケージに同梱しています。
-
-## 最小限の設定
-
-```yaml
-input: { pdb: complex.cif }
-forcefield: { protein: ff19SB, water: opc, general: gaff2 }
-mmpbsa:
-  receptor_chains: [A]
-  ligand_chains: [B]
-  method: gb             # or pb (Poisson-Boltzmann; settings under mmpbsa.pb)
-hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own profile YAML
-```
-
-そのほかの設定は[設定](docs/configuration.ja.md)を参照してください。
-
-## ドキュメント
-
-| ページ | 内容 |
+| サブコマンド | 役割 |
 |---|---|
-| [パイプラインの実行](docs/running.ja.md) | ステージと出力ディレクトリ、平衡化の判定（gate）、再開、実行の監視 |
-| [設定](docs/configuration.ja.md) | 水モデル、入力構造、拘束、平衡化の設定、デフォルト値 |
-| [別のツールで構築した系](docs/imported_systems.ja.md) | `input.parm7` と `input.rst7`、開始するステージ、速度の扱い |
-| [エンジンと AMBER のビルド](docs/engines.ja.md) | OpenMM と cuPotential、MPI 版の AmberTools、AMBER のバージョン、エンジンの選択 |
-| [HPC への投入](docs/hpc.ja.md) | サイトプロファイル、`mdflow submit` |
-| [トラジェクトリ解析と報告書](docs/analysis.ja.md) | `analysis.yaml`、`mdflow analyze`、`mdflow sample`、`mdflow report` |
-| [対象と既知の制限](docs/scope_and_limits.ja.md) | 対応する力場、別の構成の選択肢、実行の停止や意図しない挙動につながる点 |
-| [agent skill と MCP](docs/agents.ja.md) | MCP サーバ、skill の `md-flow` と `mdflow-parameters` |
-| [検証の範囲](benchmark.ja.md) | リリース時の検証に使った系、モデル、テスト |
-| [検証記録](docs/validation.ja.md) | 検証に使ったエンジン、プラットフォーム、バージョンと、その結果 |
+| `init NAME` | `NAME/system.yaml` に雛形を書き出す |
+| `run` | 全ステージ、または `--from` と `--to` で指定した範囲を実行する。再実行すると続きから再開する |
+| `prepare`、`minimize`、`equilibrate`、`rest_pr`、`pre_pr`、`production`、`mmpbsa` | 1 つのステージを実行する |
+| `status` | レプリカごとに、完了したステージと実行しなかったステージを表示する |
+| `gate` | 完了した平衡化を判定基準で確認する |
+| `submit` | レプリカごとにジョブスクリプトを書き出して投入する |
+| `analyze`、`sample`、`report` | トラジェクトリの解析、元フレームの選択、報告書の作成 |
+
+MD のサブコマンドには `-c system.yaml` を指定します。`analyze` には `-a analysis.yaml -o DIR` を指定し、`sample` と `report` はそのディレクトリを `-a` で読み込みます。オプションの一覧は `mdflow SUBCOMMAND --help` で表示できます。
+
+## agent skill
+
+`skills/` には、`md-flow` skill と、tleap が扱えないリガンド・補因子・修飾残基のための補助の `mdflow-parameters` があります。Claude Code では両方を `~/.claude/skills/` に、Codex では `~/.agents/skills/` にコピーします。構造予測とドッキングは別 skill の `pairzyme` が扱います。MCP サーバと各 skill のファイルは [agent skill と MCP](docs/agents.ja.md) を参照してください。
 
 ## ライセンス
 

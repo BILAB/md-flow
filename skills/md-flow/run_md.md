@@ -24,7 +24,9 @@ with OpenMM (optionally with NVIDIA cuPotential) from the same `.in` files; see
 
 Two-stage protocol:
 
-1. solvent-only via `ibelly=1, bellymask=':WAT,Na+,Cl-'` — relax water
+1. solvent-only via `ibelly=1, bellymask=':WAT,Na+,Cl-'` — relax water. The
+   default mask is extended by the other water and salt names of the topology
+   (HOH, NA, CL, K+)
 2. unconstrained — relax everything
 
 Override per stage:

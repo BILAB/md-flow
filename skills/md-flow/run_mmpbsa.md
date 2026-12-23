@@ -38,15 +38,15 @@ mmpbsa:
   method: gb                        # gb | pb
   receptor_chains: [A]              # null = first chain
   ligand_chains: [B]                # null = second chain
-  receptor_extra: [ATP, MG]         # cofactors that belong to receptor
+  receptor_extra: [ATP, MG]         # cofactors that belong to receptor: residue name, or CHAIN:NUMBER ("C:402")
   startframe: 1                     # first md.nc frame to use
   endframe: null                    # null = last frame of the production trajectory
   interval: 1                       # stride
   igb: 8                            # GB model (1, 2, 5, 7, 8)
   saltcon: 0.15                     # M
   radii: mbondi3                    # required for igb=8
-  decomp: [2, 4]                    # 2 = per-residue, 4 = pairwise
-  strip_mask: ":WAT,Na+,Cl-"
+  decomp: [2, 4]                    # 2 = per-residue, 4 = pairwise, [] = none
+  # strip_mask: ":WAT,Na+,Cl-"      # unset: also the other water and salt names of the topology
   verbose: 1
   keep_files: 0
 ```
@@ -55,17 +55,26 @@ mmpbsa:
 preparation and `strip_mask` to resolve final AMBER residue indices, so
 interleaved cofactors need not form a contiguous block. Assign any retained
 cofactors explicitly via their chain or `receptor_extra`, and inspect the
-emitted masks. Partial-residue stripping, overlapping receptor/ligand
+emitted masks. `receptor_extra` wins over the chain, so a cofactor in the chain
+of the ligand can be moved to the receptor. To keep a bound water or salt ion,
+spare it by its residue number in the topology
+(`strip_mask: ":WAT,Na+,Cl-,K+&!:305"`); it joins the receptor. The log lists
+the ions and water that stay in the complex. Partial-residue stripping, overlapping receptor/ligand
 selections, and retained residues without an unambiguous source-chain mapping
 are rejected.
 
-A system given as `input.parm7` has no chain IDs. Set `mmpbsa.ligand_mask` to an
-AMBER mask of the ligand residues in the solvated topology, for example `":311"`
-or `":LIG"`; every other residue that `strip_mask` keeps is the receptor.
+A ligand in the chain of the protein cannot be named by its chain, and a system
+given as `input.parm7` has no chain IDs. In both cases set `mmpbsa.ligand_mask`
+to an AMBER mask of the ligand residues in the solvated topology, for example
+`":311"` or `":LIG"`; every other residue that `strip_mask` keeps is the
+receptor. It cannot be combined with the chain settings.
 `receptor_chains`, `ligand_chains` and `receptor_extra` are errors with
 `input.parm7`. A mask that selects part of a residue, a stripped residue or no
 residue is rejected, and so is a system in which water or salt ions remain after
-stripping. To run MM/PBSA alone on the trajectory of another run, set
+stripping, unless `strip_mask` spares them by number. Water under a name that
+mdflow does not know (`T3P`, for example) is recognized by its atoms only if no
+water has a known name; otherwise it stays in the complex and the log lists it.
+To run MM/PBSA alone on the trajectory of another run, set
 `input.start: mmpbsa` and `input.trajectory` (`prepare_system.md`).
 
 ## igb / radii pairings
@@ -109,6 +118,11 @@ mmpbsa:
   interval: 10          # every 10th production frame
   decomp: [2]           # per-residue only
 ```
+
+With `method: gb`, the decomposition stops with `bad atom type` if the complex
+keeps K⁺, Mn, Fe, Co, Ni or Cu, for which sander has no surface parameters. Use
+`decomp: []` (binding energy without a decomposition; only `RESULTS_MMPBSA.dat`
+is written) or `method: pb`.
 
 ## decomposition output
 

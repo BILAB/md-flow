@@ -178,7 +178,7 @@ def test_custom_strip_uses_atom_mapping_and_rejects_partial_residue(tmp_path):
     assert mask["ligand_mask"] == ":2-2" and mask["receptor_mask"] == ":1-1"
     with pytest.raises(ValueError, match="partial|part of"):
         derive_mmpbsa_masks(source, ["A"], ["B"], topology=top, strip_mask="@C2")
-    with pytest.raises(ValueError, match="overlap|both"):
+    with pytest.raises(ValueError, match="empty receptor or ligand"):
         derive_mmpbsa_masks(source, ["A"], ["B"], ["LIG"], topology=top, strip_mask=":WAT")
 
 

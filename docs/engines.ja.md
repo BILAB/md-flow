@@ -2,7 +2,11 @@
 
 [English](engines.md) | 日本語
 
-デフォルトの MD エンジンは pmemd で、`md.engine` に `sander` または `openmm` を指定すると切り替わります。pmemd の入手方法は [README](../README.ja.md#インストール) を参照してください。
+デフォルトの MD エンジンは pmemd で、`md.engine` に `sander` または `openmm` を指定すると切り替わります。pmemd の入手方法は [pmemd と sander](#pmemd-と-sander) を参照してください。
+
+## pmemd と sander
+
+MD の実行エンジンには pmemd、sander、OpenMM を選択できます。pmemd は非商用の利用なら無料、sander と OpenMM は無料のオープンソースです。デフォルトの MD エンジンの pmemd を利用する場合、<https://ambermd.org/GetAmber.php> からインストールして、その `amber.sh` を source してください。`md.engine` が未指定かつ pmemd が無い場合、mdflow はその旨を示して停止します。`md.engine: sander` を指定すると、代わりに AmberTools の `sander` を CPU で実行できますが、速度が遅いため、テストと小さな系以外には非推奨です。
 
 ## OpenMM のインストール
 

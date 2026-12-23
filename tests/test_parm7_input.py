@@ -61,7 +61,7 @@ def test_input_keys_are_checked_at_load(tmp_path: Path) -> None:
         ("input: {}\n", "input.pdb, or input.parm7 with input.rst7, is required"),
         ("input: {pdb: c.cif, parm7: s.parm7, rst7: s.rst7}\n", "not both"),
         ("input: {pdb: c.cif, rst7: s.rst7}\n", "input.rst7 is read only with input.parm7"),
-        ("input: {pdb: c.cif}\nmmpbsa: {ligand_mask: ':3'}\n", "ligand_mask is read only with input.parm7"),
+        ("input: {pdb: c.cif}\nmmpbsa: {ligand_mask: ':3', ligand_chains: [B]}\n", "not both"),
         ("input: {parm7: s.parm7}\n", "input.rst7 is required"),
         (ok + "forcefield: {water: opc}\n", "forcefield would have no effect"),
         (ok + "solvent: {buffer_A: 12.0}\n", "solvent would have no effect"),
@@ -413,20 +413,51 @@ def test_submit_script_asks_only_for_the_tools_of_the_stages_that_run(tmp_path: 
     assert "ante-MMPBSA.py not on PATH" in analysis_only
 
 
-def test_mcp_submit_script_matches_the_stages_that_run(tmp_path: Path) -> None:
+def test_minimize_moves_the_solvent_of_an_outside_topology(tmp_path: Path, monkeypatch) -> None:
+    from mdflow import pipeline
+    _system(tmp_path, ["ALA", "ALA", "LIG", "HOH", "NA", "CL"])
+    _restart(tmp_path / "system.rst7")
+    _fake_engines(monkeypatch)
+    cfg = _config(tmp_path, "replicas: 1\ninput: {parm7: system.parm7, rst7: system.rst7}\n")
+    pipeline.run_replicas(cfg, tmp_path, to_stage="minimize")
+    text = next(tmp_path.rglob("min1.in")).read_text()
+    assert "bellymask=':WAT,Na+,Cl-,CL,HOH,NA'" in text
+    dry = tmp_path / "dry"
+    dry.mkdir()
+    _system(dry, ["ALA", "LIG"], [0.0, 0.0])
+    _restart(dry / "system.rst7", natom=2)
+    cfg = _config(dry, "replicas: 1\ninput: {parm7: system.parm7, rst7: system.rst7}\n")
+    with pytest.raises(ValueError, match="would move nothing"):
+        pipeline.run_replicas(cfg, dry, to_stage="minimize")
+
+
+def test_mcp_server_answers_over_stdio(tmp_path: Path) -> None:
+    """A client process talks to `mdflow-mcp`, with either generation of the SDK."""
     pytest.importorskip("mcp")
     import asyncio
+    import os
+    import sys
 
-    from mcp import types
-
-    from mdflow.mcp.server import build_server
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
     _system(tmp_path)
     (tmp_path / "md.nc").write_bytes(b"")
     _config(tmp_path, "replicas: 1\ninput: {parm7: system.parm7, trajectory: md.nc, start: mmpbsa}\n"
                       "mmpbsa: {ligand_mask: ':LIG'}\nhpc: {site: local}\n")
-    request = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(
-        name="render_submit_script", arguments={"config_path": str(tmp_path / "system.yaml")}))
-    reply = asyncio.run(build_server().request_handlers[types.CallToolRequest](request))
-    script = reply.root.content[0].text
-    assert "ante-MMPBSA.py not on PATH" in script
-    assert "tleap not on PATH" not in script and "cpptraj not on PATH" not in script
+    server = StdioServerParameters(command=sys.executable, args=["-m", "mdflow.mcp.server"], env=dict(os.environ))
+
+    async def talk():
+        async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            listed = await session.list_tools()
+            script = await session.call_tool("render_submit_script", {"config_path": str(tmp_path / "system.yaml")})
+            wrong = await session.call_tool("status", {})
+            return listed, script, wrong
+    listed, script, wrong = asyncio.run(asyncio.wait_for(talk(), 60))
+    assert {t.name for t in listed.tools} >= {"status", "prepare", "run", "render_submit_script"}
+    text = script.content[0].text
+    assert "ante-MMPBSA.py not on PATH" in text
+    assert "tleap not on PATH" not in text and "cpptraj not on PATH" not in text
+    assert "config_path" in wrong.content[0].text
+    errors = [getattr(r, "isError", getattr(r, "is_error", None)) for r in (script, wrong)]
+    assert errors == [False, True]

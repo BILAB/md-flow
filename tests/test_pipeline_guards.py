@@ -312,14 +312,12 @@ def test_system_yaml_from_an_earlier_init_still_loads(tmp_path: Path) -> None:
     assert load_config(yml)["input"]["pdb"] == "complex.cif"
 
 
-def test_empty_mmpbsa_decomp_is_rejected_at_load(tmp_path: Path) -> None:
-    """`decomp: []` passed validation and then crashed in MM/PBSA, after the two
-    ante-MMPBSA runs, with an IndexError."""
+def test_mmpbsa_decomp_must_be_a_list(tmp_path: Path) -> None:
     import pytest
     from mdflow.config import load_config
     yml = tmp_path / "system.yaml"
-    yml.write_text("input: { pdb: complex.cif }\nmmpbsa: { decomp: [] }\n")
-    with pytest.raises(ValueError, match="mmpbsa.decomp must list at least one"):
+    yml.write_text("input: { pdb: complex.cif }\nmmpbsa: { decomp: 2 }\n")
+    with pytest.raises(ValueError, match="mmpbsa.decomp must be a list"):
         load_config(yml)
 
 
@@ -839,6 +837,7 @@ def test_mmpbsa_uses_every_production_frame_by_default(tmp_path: Path, monkeypat
     cfg = config._default_config()
     import parmed
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: parmed.load_file(str(pdb)))
+    (tmp_path / "x.parm7").write_text("synthetic topology")
     cfg["mmpbsa"]["decomp"] = [2]
     monkeypatch.setattr(mmpbsa, "_run", lambda cmd, cwd: (Path(cwd) / "RESULTS_MMPBSA_PER_RESIDUE.dat")
                         .write_text("GENERALIZED BORN:\n"))
@@ -950,6 +949,7 @@ def test_mmpbsa_pb_method(tmp_path: Path, monkeypatch) -> None:
     cfg = config._default_config()
     import parmed
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: parmed.load_file(str(pdb)))
+    (tmp_path / "x.parm7").write_text("synthetic topology")
     cfg["mmpbsa"].update(decomp=[2], method="pb")
     calls = []
 
@@ -1074,6 +1074,7 @@ def test_mmpbsa_rerun_rebuilds_the_stripped_topologies(tmp_path: Path, monkeypat
     cfg = config._default_config()
     import parmed
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: parmed.load_file(str(pdb)))
+    (tmp_path / "x.parm7").write_text("synthetic topology")
     cfg["mmpbsa"]["decomp"] = [2]
 
     def fake_run(cmd, cwd):

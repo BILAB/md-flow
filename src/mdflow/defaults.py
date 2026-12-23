@@ -28,7 +28,18 @@ DEFAULT_SOLVENT = {
 DEFAULT_SOLVENT_RESNAMES = (
     "WAT", "HOH", "SOL", "TIP", "TIP3", "TIP3P", "H2O",
     "NA", "CL", "Na+", "Cl-", "K", "K+",
+    # other monovalent salt; divalent ions are often part of the protein and stay solute
+    "LI", "Li+", "RB", "Rb+", "CS", "Cs+", "F", "F-", "BR", "Br-", "IOD", "I-",
 )
+
+# `solvent.ion_pos` / `ion_neg`, without the sign and in upper case (also the name
+# genion gets): charge, and the residue and atom name of the LEaP unit
+SALT_IONS = {
+    "NA": (1, "Na+", "Na+"), "K": (1, "K+", "K+"), "LI": (1, "LI", "LI"),
+    "RB": (1, "RB", "RB"), "CS": (1, "CS", "CS"),
+    "CL": (-1, "Cl-", "Cl-"), "BR": (-1, "BR", "BR"), "F": (-1, "F", "F"),
+    "IOD": (-1, "IOD", "I"),
+}
 
 # --- replicas -------------------------------------------------------------------
 # Independent minimize/equilibrate/.../production runs from one topology, in

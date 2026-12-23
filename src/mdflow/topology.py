@@ -31,6 +31,7 @@ from typing import Dict, List, Tuple
 from . import pdb as pdblib
 from . import render
 from .completion import redo_cmd
+from .defaults import SALT_IONS
 from .mdstage import begin_recompute, check_incomplete, finish_recompute
 
 
@@ -88,6 +89,18 @@ def _run_tleap(script: str, cwd: Path) -> None:
                            f"(exit {proc.returncode}, Errors = {m[-1] if m else '?'}):\n{tail}")
 
 
+def salt_ion(name: str, sign: int) -> Tuple[str, str, str]:
+    """(genion name, LEaP residue name, LEaP atom name) of `solvent.ion_pos` / `ion_neg`."""
+    key = str(name).strip().rstrip("+-").upper()
+    key = {"I": "IOD"}.get(key, key)
+    if SALT_IONS.get(key, (0,))[0] != sign:
+        which = "ion_pos" if sign > 0 else "ion_neg"
+        known = ", ".join(k for k, v in SALT_IONS.items() if v[0] == sign)
+        raise ValueError(f"solvent.{which}: {name!r} is not one of the monovalent ions that prepare adds "
+                         f"({known}). Build a system with other salt elsewhere and give it as input.parm7")
+    return (key, *SALT_IONS[key][1:])
+
+
 def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 0) -> Dict:
     """Read the finished topology back and fail on what a silently skipped step
     leaves behind: an empty file, a non-neutral system, no salt ions, a declared
@@ -99,7 +112,7 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
     top = pmd.load_file(str(parm), str(rst))
     charge = sum(a.charge for a in top.atoms)
     names = [r.name for r in top.residues]
-    pos, neg = cfg["solvent"]["ion_pos"], cfg["solvent"]["ion_neg"]
+    pos, neg = (salt_ion(cfg["solvent"][k], q)[1] for k, q in (("ion_pos", 1), ("ion_neg", -1)))
     a, b, c = top.box[:3]
     mass = sum(at.mass for at in top.atoms)
     summary = {
@@ -125,7 +138,11 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
         raise RuntimeError(f"final topology is not neutral (net charge {charge:.4f}); "
                            f"genion -neutral did not take effect, or the charges of a "
                            f"custom residue do not sum to an integer")
-    if cfg["solvent"]["ion_concentration"] > 0 and summary[pos] + summary[neg] == 0:
+    pairs = a * b * c * cfg["solvent"]["ion_concentration"] * 6.02214076e-4
+    if summary[pos] + summary[neg] == 0 and 0 < pairs < 1:
+        print(f"[mdflow] prepare: no salt ion was added: {cfg['solvent']['ion_concentration']} M is "
+              f"{pairs:.2f} ion pairs in this box, and the solute is neutral", flush=True, file=sys.stderr)
+    elif summary[pos] + summary[neg] == 0 and pairs > 0:
         raise RuntimeError(f"no {pos}/{neg} ions in the final topology although "
                            f"ion_concentration = {cfg['solvent']['ion_concentration']}")
     return summary
@@ -162,16 +179,17 @@ _ION_RENAMES = {
 _WATER_RENAMES = {"SOL": "WAT", "HOH": "WAT"}
 
 
-def _normalize_ions_and_water(pdb_path: Path) -> None:
-    """Rewrite ATOM records column-aware: ion atom-name + resname → AMBER
-    canonical (Na+/Cl-); SOL → WAT. Idempotent."""
+def _normalize_ions_and_water(pdb_path: Path, salt: Tuple[Tuple[str, str, str], ...] = ()) -> None:
+    """Rewrite ATOM records column-aware: ion atom-name + resname → the names of the
+    LEaP units (Na+/Cl-, and those of `salt` as `salt_ion` gives them); SOL → WAT. Idempotent."""
+    renames = {**{name: (atom, residue) for name, residue, atom in salt}, **_ION_RENAMES}
     out: List[str] = []
     with open(pdb_path, "r", encoding="utf-8") as f:
         for line in f:
             if line.startswith(("ATOM", "HETATM")) and len(line) >= 27:
                 resname = line[17:20].strip()
-                if resname in _ION_RENAMES:
-                    new_atom, new_res = _ION_RENAMES[resname]
+                if resname in renames:
+                    new_atom, new_res = renames[resname]
                     line = line[:12] + f"{new_atom:^4s}" + line[16] + f"{new_res:>3s}" + line[20:]
                 elif resname in _WATER_RENAMES:
                     new_res = _WATER_RENAMES[resname]
@@ -250,7 +268,20 @@ def input_trajectory(cfg: Dict, replica: int = 1) -> Path:
     """The trajectory `input.trajectory` names for `replica` (start: mmpbsa)."""
     from .config import input_files
     files = input_files(cfg, "trajectory")
+    _refuse_equal_trajectories(files)
     return files[int(replica) - 1] if len(files) > 1 else files[0]
+
+
+def _refuse_equal_trajectories(files: List[Path]) -> None:
+    """The same data under two names is not two samples. Files of the same size are
+    compared; two different runs already differ in the first frame."""
+    import filecmp
+    for i, a in enumerate(files):
+        for b in files[:i]:
+            if a.is_file() and b.is_file() and a.stat().st_size == b.stat().st_size \
+                    and (a.samefile(b) or filecmp.cmp(a, b, shallow=False)):
+                raise ValueError(f"input.trajectory: {b} and {a} hold the same data. The same trajectory "
+                                 f"counted twice is not a second sample; for one trajectory set replicas: 1")
 
 
 def _parm7_flags(parm: Path) -> set:
@@ -294,6 +325,18 @@ def draws_velocities(cfg: Dict, rst: Path, stage: str) -> bool:
             f"replica would start from the same coordinates and velocities. Give one restart per "
             f"replica as a list, set input.coordinates_only: true to draw new velocities for each "
             f"replica, or set replicas: 1")
+    if n > 1:
+        # by content, among the files of these replicas, or their copies in a_top: the
+        # settings may have changed after prepare
+        files = input_files(cfg, "rst7")
+        if Path(rst).resolve() not in files:
+            files = [input_coordinates(Path(rst).parent, r) for r in range(1, n + 1)]
+        same = [_sha256(p) for p in files if p.is_file()].count(_sha256(rst))
+        if same > 1:
+            raise ValueError(
+                f"{rst} holds velocities and is listed {same} times in input.rst7, so those replicas "
+                f"would start from the same coordinates and velocities. Give each replica its own "
+                f"restart, or set input.coordinates_only: true to draw new velocities for each replica")
     return False
 
 
@@ -319,7 +362,7 @@ def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) 
     natom = len(top.atoms)
     charge = float(sum(a.charge for a in top.atoms))
     names = [r.name for r in top.residues]
-    n_solute = sum(1 for n in names if not pdblib.is_solvent(n))
+    n_solute = pdblib.parm_solute_residue_count(parm)
     start = entry_stage(cfg)
     summary: Dict = {"input": "parm7", "atoms": natom, "residues": len(names),
                      "solute_residues": n_solute, "net_charge": round(charge, 4),
@@ -336,18 +379,13 @@ def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) 
                              f"system and save the coordinates with the box")
         if start in VELOCITY_STAGES:
             info["new_velocities"] = draws_velocities(cfg, src, start)
-            if rsts.count(src) > 1 and not info["new_velocities"]:
-                raise ValueError(
-                    f"{src} holds velocities and is listed {rsts.count(src)} times in input.rst7, so "
-                    f"those replicas would start from the same coordinates and velocities. Give each "
-                    f"replica its own restart, or set input.coordinates_only: true to draw new "
-                    f"velocities for each replica")
         summary["coordinates"][str(src)] = info      # by path: replicas may share a file name
+    _refuse_equal_trajectories(trajs)
     for src in trajs:
         if not src.is_file():
             raise FileNotFoundError(f"input.trajectory not found: {src}")
         from .completion import trajectory_summary
-        summary["coordinates"][str(src)] = {"atoms": natom, "frames": len(trajectory_summary(src, natom))}
+        summary["coordinates"][str(src)] = {"atoms": natom, "frames": len(trajectory_summary(src, natom, need_time=False))}
     # The same neutrality bound as prepare's own topology and the equilibration gate.
     if abs(charge) >= 1e-3:
         raise ValueError(f"{parm} is not neutral (net charge {charge:.4f}). Add counter-ions when "
@@ -509,27 +547,40 @@ def _apply_disulfides(pdb_path: Path, disulfides: List[Tuple[ResKey, ResKey]]) -
     if not disulfides:
         return []
     wanted = {k for pair in disulfides for k in pair}
-    lines = pdb_path.read_text().splitlines(keepends=True)
-    index: Dict[ResKey, int] = {}
-    out, prev, n = [], None, 0
-    for line in lines:
+    found, out = set(), []
+    for line in pdb_path.read_text().splitlines(keepends=True):
         if line.startswith(("ATOM  ", "HETATM")):
             key = _res_key_of_field(line[17:27])
-            if (key, line[17:20]) != prev:
-                n += 1
-                prev = (key, line[17:20])
-                index.setdefault(key, n)
             if key in wanted:
+                found.add(key)
                 if line[17:20] not in ("CYS", "CYX"):
                     raise ValueError(f"{pdb_path}: disulfide residue {key} is {line[17:20]}, not Cys")
                 if line[12:16].strip() == "HG":
                     continue
                 line = line[:17] + "CYX" + line[20:]
         out.append(line)
-    missing = sorted(wanted - set(index))
+    missing = sorted(wanted - found)
     if missing:
         raise ValueError(f"{pdb_path}: disulfide residue(s) {missing} not found in the structure")
     pdb_path.write_text("".join(out))
+    return _disulfide_indices(pdb_path, disulfides)
+
+
+def _disulfide_indices(pdb_path: Path, disulfides: List[Tuple[ResKey, ResKey]]) -> List[Tuple[int, int]]:
+    """Each pair as the 1-based indices of its CYX residues in this file, counted as `_leap_input` does."""
+    if not disulfides:
+        return []
+    index: Dict[ResKey, int] = {}
+    prev, n = None, 0
+    for line in pdb_path.read_text().splitlines():
+        if line.startswith(("ATOM  ", "HETATM")) and line[17:27] != prev:
+            prev = line[17:27]
+            n += 1
+            if line[17:20] == "CYX":
+                index.setdefault(_res_key_of_field(prev), n)
+    missing = sorted({k for pair in disulfides for k in pair} - set(index))
+    if missing:
+        raise RuntimeError(f"{pdb_path}: the disulfide residue(s) {missing} are not in this file as CYX")
     return [(index[a], index[b]) for a, b in disulfides]
 
 
@@ -549,6 +600,7 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     if not src.exists():
         raise FileNotFoundError(f"input structure missing: {src}")
     disulfides = _check_input_connections(src)
+    ions = (salt_ion(cfg["solvent"]["ion_pos"], 1), salt_ion(cfg["solvent"]["ion_neg"], -1))
 
     # Configured inputs inside a_top are sources, not disposable stage artifacts.
     keep = set()
@@ -646,12 +698,9 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     _run([gmx, "grompp", "-f", "ions.mdp", "-c", "solvated.gro", "-p",
           "solvated.top", "-o", "ions.tpr", "-maxwarn", "9999"], cwd=a_top)
     salt = cfg["solvent"]["ion_concentration"]
-    pos = cfg["solvent"]["ion_pos"]
-    neg = cfg["solvent"]["ion_neg"]
     # Pass uppercase ion names so the PDB columns are case-stable across gmx
     # versions; AMBER expects 'Na+' / 'Cl-' which we substitute in step 7.
-    pname = pos.rstrip("+").upper()
-    nname = neg.rstrip("-").upper()
+    pname, nname = ions[0][0], ions[1][0]
     _run([gmx, "genion", "-s", "ions.tpr", "-o", "ionized.gro",
           "-p", "solvated.top", "-neutral", "-conc", str(salt),
           "-pname", pname, "-nname", nname,
@@ -660,7 +709,7 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
 
     # 7. AMBER-friendly atom & residue names: NA/Na → Na+, CL/Cl → Cl-,
     # SOL/HOH → WAT. Column-aware to survive different gmx output conventions.
-    _normalize_ions_and_water(a_top / "ionized.pdb")
+    _normalize_ions_and_water(a_top / "ionized.pdb", ions)
 
     # 8. Restore source sequence breaks and explicit TER before the second tleap.
     # Use the solute PDB snapshot as the reference, NOT the gemmi-written CIF:
@@ -673,10 +722,13 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
                                         a_top / "ionized.pdb", sequence_source=src)
 
     # 9. second tleap, no solvateBox (just rebuild box); outputs are checked
-    # before they take the complex.* names the pipeline keys on
+    # before they take the complex.* names the pipeline keys on. Water between two
+    # chains of the input now follows the solute, so the Cys have new indices.
+    ss_bonds = _disulfide_indices(a_top / "ionized.pdb", disulfides)
     leap2 = a_top / "leap2.in"
     render.render_to("leap_resolvate.in.j2", {
-        **leap_ctx, "pdb_in": _leap_input(a_top / "ionized.pdb", ss_bonds), "parm_out": "final.parm7",
+        **leap_ctx, "ss_bonds": ss_bonds,
+        "pdb_in": _leap_input(a_top / "ionized.pdb", ss_bonds), "parm_out": "final.parm7",
         "rst_out": "final.rst7", "pdb_out": "final.pdb"}, leap2)
     _run_tleap("leap2.in", a_top)
     summary = _check_final_topology(a_top / "final.parm7", a_top / "final.rst7", cfg,
