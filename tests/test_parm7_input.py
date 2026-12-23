@@ -168,6 +168,8 @@ def _fake_engines(monkeypatch):
     for mod in (equilibrate, production):
         monkeypatch.setattr(mod, "_engine", lambda *a: ["pmemd"])
     monkeypatch.setattr(minimize, "_pmemd_mpi", lambda *a: ["pmemd"])
+    monkeypatch.setattr(minimize.rlib, "image_amber_restraints",
+                        lambda parm, start, text, directory, stem, ref=None: (start, ref))
     monkeypatch.setattr(minimize.subprocess, "run", lambda *a, **k: None)
     monkeypatch.setattr(equilibrate.subprocess, "run", lambda *a, **k: None)
     monkeypatch.setattr(production, "_validate_segment", lambda d, s, p: stage_finished(d, s))

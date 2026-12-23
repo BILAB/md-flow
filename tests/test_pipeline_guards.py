@@ -69,6 +69,8 @@ def _eq_env(monkeypatch, equilibrate, ran):
         _finished(Path(cwd), stem)
     monkeypatch.setattr(equilibrate, "_run", fake_run)
     monkeypatch.setattr(equilibrate, "_engine", lambda *a: ["pmemd"])
+    monkeypatch.setattr(equilibrate.rlib, "image_amber_restraints",
+                        lambda parm, start, text, directory, stem, ref=None: (start, ref))
     monkeypatch.setattr(equilibrate.pdblib, "solute_residue_count", lambda p: 10)
     monkeypatch.setattr(equilibrate.pdblib, "check_solute_prefix", lambda *a: None)   # no real parm7
     monkeypatch.setattr(equilibrate.subprocess, "run", lambda *a, **k: None)
@@ -469,20 +471,22 @@ def test_run_tleap_fails_on_leap_errors(tmp_path: Path, monkeypatch) -> None:
     topology._run_tleap("leap2.in", tmp_path)
 
 
-def _fake_top(charges, resnames, box=(50.0, 50.0, 50.0)):
+def _fake_top(charges, resnames, box=(25.0, 25.0, 25.0)):
     import types
     atoms = [types.SimpleNamespace(charge=q, mass=18.0) for q in charges]
-    residues = [types.SimpleNamespace(name=n) for n in resnames]
+    residues = [types.SimpleNamespace(name=n, atoms=[None]) for n in resnames]
     return types.SimpleNamespace(atoms=atoms, residues=residues, box=list(box) + [90, 90, 90])
 
 
 def test_final_topology_check(tmp_path: Path, monkeypatch) -> None:
     import sys, types
+    from parmed import unit
     from mdflow import config, topology
     cfg = config._default_config()
     parm = tmp_path / "final.parm7"
     parm.write_text("x")
     fake = types.ModuleType("parmed")
+    fake.unit = unit
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setitem(sys.modules, "parmed", fake)
 
@@ -492,7 +496,7 @@ def test_final_topology_check(tmp_path: Path, monkeypatch) -> None:
     with pytest.raises(RuntimeError, match="not neutral"):
         topology._check_final_topology(parm, parm, cfg)
     fake.load_file = lambda *a: _fake_top([0.0], ["ALA", "WAT"])               # neutral, no salt
-    with pytest.raises(RuntimeError, match="no Na\\+/Cl- ions"):
+    with pytest.raises(RuntimeError, match=r"ion_concentration.*requires 1 added Na\+/Cl- pairs"):
         topology._check_final_topology(parm, parm, cfg)
     parm.write_text("")
     with pytest.raises(RuntimeError, match="missing or empty"):
@@ -501,11 +505,13 @@ def test_final_topology_check(tmp_path: Path, monkeypatch) -> None:
 
 def test_final_topology_checks_declared_disulfides(tmp_path: Path, monkeypatch) -> None:
     import sys, types
+    from parmed import unit
     from mdflow import config, topology
     cfg = config._default_config()
     parm = tmp_path / "final.parm7"
     parm.write_text("x")
     fake = types.ModuleType("parmed")
+    fake.unit = unit
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setitem(sys.modules, "parmed", fake)
 
@@ -703,6 +709,8 @@ def _fake_md_env(tmp_path: Path, monkeypatch, restraints: bool):
     for mod in (equilibrate, production):
         monkeypatch.setattr(mod, "_engine", lambda *a: ["pmemd"])
     monkeypatch.setattr(minimize, "_pmemd_mpi", lambda *a: ["pmemd"])
+    monkeypatch.setattr(minimize.rlib, "image_amber_restraints",
+                        lambda parm, start, text, directory, stem, ref=None: (start, ref))
     monkeypatch.setattr(equilibrate.pdblib, "solute_residue_count", lambda p: 2)
     monkeypatch.setattr(equilibrate.pdblib, "check_solute_prefix", lambda *a: None)   # no real parm7
     monkeypatch.setattr(minimize.subprocess, "run", lambda *a, **k: None)

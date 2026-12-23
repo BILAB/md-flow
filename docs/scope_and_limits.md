@@ -83,7 +83,8 @@ What can still stop or mislead a run, and what to do about it.
   stopped. The waiting message names the owner and how to remove the lock.
   See [HPC submission](hpc.md).
 - **Spaces or shell characters** (`$(`) in the work directory, the gmx path, or a custom file
-  name break the submit script, the cpptraj input, and LEaP.
+  name can break the submit script and LEaP. The equilibration gate, the join of production
+  segments, MM/PBSA and the analysis work in paths with spaces.
 - **Salt ions count as solvent wherever they are.** The default masks cover the monovalent ions
   (Na⁺, K⁺, Li⁺, Rb⁺, Cs⁺, Cl⁻, Br⁻, F⁻, I⁻) by residue name, so an ion of that kind bound in the
   protein is moved with the solvent in the first minimization and stripped for MM/PBSA. To keep it

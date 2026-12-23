@@ -53,7 +53,7 @@ mmpbsa:
   keep_files: 0
 ```
 
-`receptor_chains` and `ligand_chains` track source residue identities through
+`receptor_chains` and `ligand_chains` use full mmCIF chain IDs and track source residue identities through
 preparation and `strip_mask` to resolve final AMBER residue indices, so
 interleaved cofactors need not form a contiguous block. Assign any retained
 cofactors explicitly via their chain or `receptor_extra`, and inspect the

@@ -70,7 +70,8 @@ def test_leap_templates_write_bonds():
     ctx = dict(ff_protein="ff19SB", ff_water="opc", ff_general="gaff2", water_box="OPCBOX",
                water_frcmod="frcmod.opc", ions_frcmod="frcmod.ions", extra_atom_types=[],
                custom_prep=[], custom_frcmod=[], buffer_A=10.0, pdb_in="complex_leap.pdb",
-               parm_out="a.parm7", rst_out="a.rst7", pdb_out="a.pdb", ss_bonds=[(7, 137)])
+               parm_out="a.parm7", rst_out="a.rst7", pdb_out="a.pdb", ss_bonds=[(7, 137)],
+               box_lengths=[20, 25, 30])
     for name in ("leap_solvate.in.j2", "leap_resolvate.in.j2"):
         text = render.render(name, ctx) if hasattr(render, "render") else None
         if text is None:

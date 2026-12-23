@@ -201,7 +201,7 @@ def test_box_too_small_for_one_ion_pair_is_accepted(tmp_path: Path, monkeypatch)
     cfg = _config(tmp_path, "input: {pdb: in.pdb}\nsolvent: {ion_concentration: 0.0001}\n")
     assert topology._check_final_topology(parm, parm, cfg)["Na+"] == 0
     cfg["solvent"]["ion_concentration"] = 0.15
-    with pytest.raises(RuntimeError, match="no Na"):
+    with pytest.raises(RuntimeError, match=r"ion_concentration.*requires 2 added Na\+/Cl- pairs"):
         topology._check_final_topology(parm, parm, cfg)
 
 

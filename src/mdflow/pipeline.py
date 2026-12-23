@@ -182,9 +182,10 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
 
     # Use the actual PDB supplied to LEaP: a CIF roundtrip can regroup repeated
     # chain IDs and move an interleaved cofactor ahead of the ligand.
-    original_pdb = a_top / "complex_orig.pdb"
-    if original_pdb.is_file() and not imported:
-        cif_or_pdb = original_pdb
+    if not imported:
+        reference = topology.prepared_reference(a_top)
+        if reference.is_file():
+            cif_or_pdb = reference
 
     # new_vel: the stage starts from input.rst7 and draws new velocities
     runners = {
@@ -254,7 +255,7 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
         if completed_prefix(d, stems) != len(stems):
             raise RuntimeError(f"--from {from_stage} needs a finished {stage} in {d}; "
                                f"run {redo_cmd(stage)}.")
-        check_dependencies(d, stems, parm, prev, stage=stage)
+        check_dependencies(d, stems, parm, prev, stage=stage, engine_name=cfg["md"].get("engine", "pmemd"))
         prev = fin
 
     if end == STAGES.index("mmpbsa"):

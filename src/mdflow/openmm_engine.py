@@ -143,6 +143,8 @@ def write_ncrst(path: str, xyz_A: np.ndarray, vel_Aps: Optional[np.ndarray], box
     try:
         rst.coordinates = xyz
         if vel_Aps is not None:
+            # The NetCDF scale factor is stored as a single-precision value.
+            rst.velocity_scale = float(np.float32(rst.velocity_scale))
             rst.velocities = np.asarray(vel_Aps, dtype=float).reshape(-1, 3)
         if box is not None:
             rst.box = np.asarray(box, dtype=float)
@@ -381,7 +383,7 @@ def run(args) -> None:
     natom = prmtop.topology.getNumAtoms()
     if len(xyz) != natom:
         raise ValueError(f"{args.c} has {len(xyz)} atoms, {args.p} has {natom}")
-    t0 = float(start.time or 0.0)
+    t0 = float(start.time or 0.0) if int(mdin.get("irest", 0)) == 1 else 0.0
 
     system = build_system(prmtop, mdin, args.ewald_tol)
     if start.box is not None:
@@ -638,19 +640,20 @@ def _dynamics(args, mdin, context, integrator, barostat, rep, out, natom, t0, nm
 def restraint_values(context, nmr) -> List[float]:
     """Current restraint coordinates: Angstrom (minimum image) or degrees."""
     from openmm import unit
+    from .amber_input import image_shifts
     s = context.getState(getPositions=True)
-    xyz = s.getPositions(asNumpy=True).value_in_unit(unit.nanometer) * 10.0
-    box = np.diag(s.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer)) * 10.0
+    xyz = s.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
+    box = s.getPeriodicBoxVectors(asNumpy=True).value_in_unit(unit.nanometer)
 
     def vec(a, b):
         d = xyz[b] - xyz[a]
-        return d - box * np.round(d / box)
+        return d + image_shifts(d, box) @ box
 
     out = []
     for r in nmr:
         i = [a - 1 for a in r.iat]
         if r.kind == "distance":
-            out.append(float(np.linalg.norm(vec(i[0], i[1]))))
+            out.append(float(np.linalg.norm(vec(i[0], i[1])) * 10.0))
         else:
             u, v = vec(i[1], i[0]), vec(i[1], i[2])
             c = float(np.dot(u, v) / (np.linalg.norm(u) * np.linalg.norm(v)))

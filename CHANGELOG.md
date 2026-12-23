@@ -30,6 +30,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Use an installed font for replica names in plots, or list the names beside numbered labels.
 - Average thermodynamic records inside the selected trajectory time windows.
 - Choose a solute heavy-atom fit for the equilibration gate when the default selects fewer than three atoms.
+- Preserve the GROMACS ion placement box and coordinates in the final AMBER files and verify the salt pair count.
+- Image restrained sander and pmemd starting coordinates while preserving restart velocities, box and time.
+- Use all three box vectors for OpenMM distance and angle traces.
+- Require the recorded MD engine to match the current setting before reusing a segment.
+- Reject duplicate replica restarts by comparing coordinates, velocities and box.
+- Start OpenMM runs that draw new velocities at 0 ps and preserve the restart time when continuing.
+- Resolve mmCIF disulfides by the original residue number and insertion code, including numbers above 9999.
+- Accept full mmCIF chain IDs and author residue numbers in restraint selectors.
+- Accept full mmCIF chain IDs when splitting the MM/PBSA receptor and ligand.
+- Concatenate production trajectories in directories whose paths contain spaces.
 
 - **The first minimization moved nothing in a system with other solvent names.**
   With `input.parm7` whose water and ions are named HOH, NA and CL, the default

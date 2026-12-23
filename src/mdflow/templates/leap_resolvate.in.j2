@@ -24,7 +24,7 @@ mol = loadPDB {{ pdb_in }}
 {% for i, j in ss_bonds -%}
 bond mol.{{ i }}.SG mol.{{ j }}.SG
 {% endfor %}
-setBox mol centers
+set mol box { {{ box_lengths | join(" ") }} }
 charge mol
 
 saveAmberParm mol {{ parm_out }} {{ rst_out }}

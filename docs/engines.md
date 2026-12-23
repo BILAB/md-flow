@@ -5,6 +5,12 @@ English | [日本語](engines.ja.md)
 pmemd is the default MD engine, and `md.engine` selects `sander` or `openmm`
 instead. [pmemd and sander](#pmemd-and-sander) describes how to get pmemd.
 
+Before a restrained sander or pmemd segment, mdflow makes molecules whole and
+places the restrained atoms together in the periodic images used for forces.
+When coordinates move, `run_record.jsonl` records the imaged restart. OpenMM
+applies the same imaging rule to restraints and their traces during the run,
+including in skewed boxes.
+
 ## pmemd and sander
 
 The MD engine can be pmemd, sander or OpenMM. pmemd is free for non-commercial
