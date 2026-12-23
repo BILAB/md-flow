@@ -28,39 +28,21 @@ from pathlib import Path
 from typing import Dict, List
 
 
-def _resolve_atom_index(parm, selector: str, chains: Dict[int, str] | None = None,
-                        sources: Dict[int, dict] | None = None) -> int:
-    """Resolve a topology index or a chain-qualified mmCIF number to an AMBER atom index."""
-    if "@" not in selector:
-        raise ValueError(f"restraints.distance atom {selector!r}: write :INDEX@ATOM.")
-    residue, atom_name = selector.rsplit("@", 1)
-    chain, _, res_part = residue.rpartition(":")
+def _resolve_atom_index(parm, selector: str, chains: Dict[int, str] | None = None) -> int:
+    """Resolve a `[chain:]INDEX@ATOM` selector to a 1-based AMBER atom index.
+
+    INDEX is the sequential residue index of the topology, not the residue number of
+    the input. A chain prefix is checked against `chains`, the chain that each residue
+    had in the input.
+    """
+    residue, at, atom_name = selector.rpartition("@")
+    chain, _, index = residue.rpartition(":")
     chain = chain.strip() or None
-    res_part = res_part.strip()
     atom_name = atom_name.strip()
-
-    author_only = res_part.startswith("~")
-    try:
-        target_res = int(res_part)
-    except ValueError:
-        target_res = None
-
-    if chain is not None and sources is not None:
-        author = res_part.removeprefix("~")
-        candidates = {i for i, r in sources.items() if r["chain"] == chain and r["number"] == author}
-        if not author_only and chains.get(target_res) == chain:
-            candidates.add(target_res)
-        if len(candidates) > 1:
-            raise ValueError(f"restraints.distance atom {selector!r} is ambiguous. Write "
-                             f"{chain}:~{author}@{atom_name} for the mmCIF number or :INDEX@{atom_name} "
-                             "with the topology index.")
-        if candidates:
-            target_res = candidates.pop()
-        elif author_only or target_res is None:
-            raise ValueError(f"restraints.distance atom {selector!r}: no such mmCIF residue. "
-                             "Use a chain ID and residue number from input.pdb, or write :INDEX@ATOM.")
-    if target_res is None:
-        raise ValueError(f"restraints.distance atom {selector!r}: write :INDEX@ATOM with a topology index.")
+    if not at or not index.strip().isdigit():
+        raise ValueError(f"restraints.distance atom {selector!r}: write :INDEX@ATOM, where INDEX is "
+                         "the sequential residue index of the topology")
+    target_res = int(index)
 
     matches: List[int] = []
     for i, atom in enumerate(parm.atoms, start=1):
@@ -122,7 +104,7 @@ def emit_disang(
 ) -> int:
     """Emit a disang.rst file. Returns the number of restraints written.
 
-    The source structure from prepare is used to resolve chain prefixes."""
+    The source structure from prepare is used to check chain prefixes."""
     from .render import atomic_write_text
     if not restraints:
         atomic_write_text(out_path, "")
@@ -131,19 +113,16 @@ def emit_disang(
     _evict_amber_parmed()
     import parmed as pmd  # type: ignore
     parm = pmd.load_file(str(parm_path))
-    from .pdb import CIF_SUFFIXES, topology_residue_sources
+    from .pdb import topology_residue_sources
     needs_chains = any(a.rsplit("@", 1)[0].rpartition(":")[0].strip()
                       for r in restraints for a in (r.get("atoms") or []))
-    chains = sources = None
+    chains = None
     if needs_chains:
         ref = Path(reference_pdb) if reference_pdb else prepared_reference(Path(parm_path).parent)
         if not ref.is_file():
-            raise ValueError("restraints.distance needs the input structure to resolve chain prefixes. "
+            raise ValueError("restraints.distance needs the input structure to check chain prefixes. "
                              "Run prepare with input.pdb or write :INDEX@ATOM.")
-        mapped = topology_residue_sources(parm, ref)
-        chains = {i: r["chain"] for i, r in mapped.items()}
-        if ref.suffix.lower() in CIF_SUFFIXES:
-            sources = mapped
+        chains = {i: r["chain"] for i, r in topology_residue_sources(parm, ref).items()}
     lines: List[str] = []
     n = 0
     for r in restraints:
@@ -151,7 +130,7 @@ def emit_disang(
         if not atoms or len(atoms) not in (2, 3):
             raise ValueError(
                 f"restraint needs 2 atoms (distance) or 3 atoms (angle): {r}")
-        iat = [_resolve_atom_index(parm, a, chains, sources) for a in atoms]
+        iat = [_resolve_atom_index(parm, a, chains) for a in atoms]
         if len(iat) == 2:
             defaults = (0.0, 0.5, 3.2, 8.0)          # Angstrom
         else:

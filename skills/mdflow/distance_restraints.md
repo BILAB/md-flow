@@ -25,10 +25,11 @@ restraints:
       k: 2.0
 ```
 
-Write `:INDEX@ATOM` using the topology residue index. A chain prefix checks
-the original chain ID. For mmCIF, the prefix can also identify an author residue
-number and insertion code, as in `AA:10001A@SG`. If the number is ambiguous, use
-`AA:~42@SG` for the mmCIF number or `:INDEX@ATOM` for the topology index.
+The selector grammar is `[chain:]INDEX@ATOM`. `INDEX` is the sequential residue
+index of the topology (1..N in input order, solvent and ions after), not the residue
+number of the input. The optional chain prefix must be the chain that residue had in
+the input, or the restraint is rejected. For mmCIF input, look the index up in
+`a_top/residue_map.json`.
 
 When `restraints.distance` is non-empty, the restraints act in minimize,
 equilibrate, rest_pr and pre_pr (and in production if

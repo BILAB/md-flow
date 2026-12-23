@@ -216,12 +216,15 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
               "--radii", radii], cwd=e_mm)
 
         print(f"[mdflow] mmpbsa: frames {start}..{end} every {interval}", flush=True, file=sys.stderr)
+        solvated = ["-sp", solvated_name]
         if has_box:
             repaired = f"{inputs.name}/whole.nc"
             run_cpptraj("cpptraj", e_mm, [f"parm {solvated_name}",
                                           f"trajin {trajectory_name} {start} {end} {interval}",
-                                          *imaging_commands(), f"trajout {repaired} netcdf"], "mmpbsa_image")
+                                          *imaging_commands(), f"strip {mb['strip_mask']}",
+                                          f"trajout {repaired} netcdf nobox"], "mmpbsa_image")
             trajectory_name = repaired
+            solvated = []        # these frames hold the complex only
             start, end, interval = 1, n_frames, 1
         base_ctx = dict(
             startframe=start, endframe=end, interval=interval,
@@ -238,7 +241,7 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
         if not mb["decomp"]:
             render.render_to("mmpbsa.in.j2", {**base_ctx, "idecomp": 0}, e_mm / "mmpbsa.in")
             _run_mmpbsa_py(mpi + ["-O", "-i", "mmpbsa.in", "-o", "RESULTS_MMPBSA.dat.part",
-                                  "-sp", solvated_name, "-cp", "complex.parm7", "-rp", "receptor.parm7",
+                                  *solvated, "-cp", "complex.parm7", "-rp", "receptor.parm7",
                                   "-lp", "ligand.parm7", "-y", trajectory_name], e_mm, method)
         for idecomp in mb["decomp"]:
             suffix = _DECOMP_SUFFIX.get(idecomp, f"DECOMP{idecomp}")
@@ -253,7 +256,7 @@ def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,
             _run_mmpbsa_py(mpi + ["-O", "-i", in_name,
                                   "-o", results_name,
                                   "-do", decomp_name,
-                                  "-sp", solvated_name,
+                                  *solvated,
                                   "-cp", "complex.parm7",
                                   "-rp", "receptor.parm7",
                                   "-lp", "ligand.parm7",

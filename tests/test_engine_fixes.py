@@ -327,7 +327,7 @@ def test_mmcif_large_disulfide_with_insertion_code(tmp_path):
     assert len(sulfur) == 1
     assert {sulfur[0].atom1.residue.idx + 1, sulfur[0].atom2.residue.idx + 1} == {2, 4}
     out = tmp_path / "disang.rst"
-    restraints.emit_disang([{"atoms": ["A:10001A@SG", "A:10003@SG"]}], parm, out)
+    restraints.emit_disang([{"atoms": ["A:2@SG", ":4@SG"]}], parm, out)
     assert {int(i) - 1 for i in re.search(r"iat=(\d+),(\d+)", out.read_text()).groups()} == {
         sulfur[0].atom1.idx, sulfur[0].atom2.idx}
     mapping = json.loads(parm.with_name("residue_map.json").read_text())

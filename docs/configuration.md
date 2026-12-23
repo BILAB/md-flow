@@ -83,10 +83,10 @@ Both forms go into the same `disang.rst` and are applied by `minimize`,
 `equilibrate`, `rest_pr`, and `pre_pr` (and by `production` with
 `md.production.restraints: true`).
 
-Write `:INDEX@ATOM` to select a topology residue. For mmCIF, a chain prefix
-also allows the original residue number and insertion code, as in
-`AA:10001A@SG`. If the number could identify two residues, write
-`AA:~42@SG` to require the mmCIF number or use `:INDEX@ATOM`.
+Select an atom as `:INDEX@ATOM`, where `INDEX` is the sequential residue index of the
+topology, not the residue number of the input. With a chain prefix, as in `AA:42@SG`,
+mdflow stops if that residue was in another chain of the input. For mmCIF input,
+`a_top/residue_map.json` lists the original number of each residue with its index.
 
 **Do not encode an angle as a 1–3 distance.** The law-of-cosines conversion has to
 assume fixed lengths for the two angle-defining legs, so the angle window drifts with the

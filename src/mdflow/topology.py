@@ -148,10 +148,10 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
                            f"genion -neutral did not take effect, or the charges of a "
                            f"custom residue do not sum to an integer")
     salt = cfg["solvent"]["ion_concentration"]
-    expected_pairs = int(volume * salt * 6.02214076e-4 + 0.5)
+    expected_pairs = volume * salt * 6.02214076e-4
     pairs = min(summary[pos] - initial_ions[0], summary[neg] - initial_ions[1])
-    if pairs != expected_pairs:
-        raise RuntimeError(f"solvent.ion_concentration: {salt} M requires {expected_pairs} "
+    if abs(pairs - expected_pairs) > 0.501:          # genion rounds in single precision
+        raise RuntimeError(f"solvent.ion_concentration: {salt} M requires {expected_pairs:.0f} "
                            f"added {pos}/{neg} pairs in this box. The topology has {pairs}")
     return summary
 

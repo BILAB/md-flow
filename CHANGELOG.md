@@ -37,7 +37,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Reject duplicate replica restarts by comparing coordinates, velocities and box.
 - Start OpenMM runs that draw new velocities at 0 ps and preserve the restart time when continuing.
 - Resolve mmCIF disulfides by the original residue number and insertion code, including numbers above 9999.
-- Accept full mmCIF chain IDs and author residue numbers in restraint selectors.
+- Check chain prefixes of restraint selectors against full mmCIF chain IDs.
 - Accept full mmCIF chain IDs when splitting the MM/PBSA receptor and ligand.
 - Concatenate production trajectories in directories whose paths contain spaces.
 
