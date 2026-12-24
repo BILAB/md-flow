@@ -42,8 +42,8 @@ md:
 
 Default recipe: 1 NVT heat-up + 8 NPT stages with descending restraint
 weights; the barostat settings are the same in every NPT stage. The first NPT
-stage is short because most of the box change happens there: pmemd on a GPU stops
-if the box shrinks by more than about 4 % in one run, and a new run starts afresh.
+stage is short because the box changes fastest there: pmemd on a GPU stops if the
+box edges shrink by more than about 4 % in one run, and a new run starts afresh.
 
 | stage | ensemble | length | k_restraint (kcal/mol/Å²) |
 | --- | --- | --- | --- |
