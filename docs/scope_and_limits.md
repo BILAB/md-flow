@@ -91,6 +91,9 @@ What can still stop or mislead a run, and what to do about it.
   for MM/PBSA, spare it by its residue number in the topology, for example
   `strip_mask: ":WAT,Na+,Cl-,K+&!:305"`. Mg²⁺, Zn²⁺ and other metal ions stay with the receptor.
   The log lists the ions and water that stay.
+- **MM/PBSA of a ligand that coordinates a metal ion gives far too negative energies**, for example
+  −151 kcal/mol for catecholate bound to Mg²⁺ in catechol O-methyltransferase. Compare such
+  energies only between ligands with the same charge and coordination.
 - **`solvent.ion_pos` and `ion_neg` take these monovalent ions only.** Build a system with other
   salt elsewhere and give it as `input.parm7`.
 - **The GB decomposition stops at K⁺, Mn, Fe, Co, Ni and Cu,** because sander has no surface
