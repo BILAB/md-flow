@@ -13,8 +13,10 @@ temperature, auditing or resuming a stage, or analysing with cpptraj.
   much`** → a hand-written tleap build starts at about 0.8 g/cm³, because
   `solvateBox` leaves empty space between the periodic images → `prepare` shrinks
   the box to the atoms and removes the water that then overlaps at the faces
-  (about 0.91 g/cm³). For a build made elsewhere, compute the initial density
-  with parmed and do the same, or run `setBox mol centers` after `solvateBox`.
+  (about 0.91 g/cm³), and the first NPT stage is only 10 ps long. For a build
+  made elsewhere, compute the initial density with parmed; below about 0.9 g/cm³,
+  run `setBox mol centers` after `solvateBox`, or split the first NPT stage
+  further with `md.equilibrate.npt_steps`.
 - **pmemd.MPI does not start** → the `mpirun` first on PATH (a conda Hydra build)
   is not the MPI that pmemd.MPI was linked against → put the matching MPI first on
   PATH and check `which mpirun`.

@@ -75,8 +75,8 @@ not literature-derived optimal durations. Source: `DEFAULT_SOLVENT`,
 | Minimization | Two stages, `maxcyc: 500`, `ncyc: 100` each; initial solvent-only `ibelly: 1`, `bellymask: ':WAT,Na+,Cl-'` (extended by the other water and salt names of the topology), followed by the full system. A clash-relief budget, not a minimum-energy convergence claim. |
 | Integration and controls | `dt: 0.002` ps (2 fs), `cut: 10.0` Å, `gamma_ln: 2.0` ps⁻¹, `barostat: 2` (Monte Carlo). The MD templates use SHAKE for bonds involving hydrogen (`ntc=2`, `ntf=2`), Langevin temperature control (`ntt=3`), and isotropic NPT (`ntp=1`) after NVT heating. |
 | Heating | `temp_init: 100.0` K → `temp_final: 300.0` K; `nvt_steps: 100000` = 200 ps. |
-| NPT equilibration | `npt_steps: [100000, 50000, 50000, 50000, 50000, 50000, 50000]` = 200 ps + 6 × 100 ps; including heating, 1 ns total. |
-| Positional restraints | Heating/NPT weights `[10, 10, 5, 2, 1, 0.5, 0.2, 0.1]` kcal mol⁻¹ Å⁻²; mask `:1-{n_solute_residues} & !@H=`. The weights form a release protocol, not NAC criteria. |
+| NPT equilibration | `npt_steps: [5000, 95000, 50000, 50000, 50000, 50000, 50000, 50000]` = 10 + 190 ps + 6 × 100 ps; including heating, 1 ns total. |
+| Positional restraints | Heating/NPT weights `[10, 10, 10, 5, 2, 1, 0.5, 0.2, 0.1]` kcal mol⁻¹ Å⁻²; mask `:1-{n_solute_residues} & !@H=`. The weights form a release protocol, not NAC criteria. |
 | Equilibration output | `keep_trajectories: true`; `ntwx: 5000` steps = 10 ps/frame; `ntpr: 50000`, `ntwr: 50000` steps. Default NPT stages save 80 frames. |
 | Restrained exploration | `enabled: true`; `total_steps: 25000000` = 50 ns, `split_segments: 10` = 5 ns/segment; full reaction restraints, no positional restraints. |
 | Gradual reaction-restraint release | `enabled: true`; scales `[1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]`; `steps_per_rung: 715000` = 1.43 ns/rung; 7 rungs = **10.01 ns**. Each factor multiplies the original force constants. |

@@ -29,8 +29,8 @@ system.yaml schema (every field optional except the input: `input.pdb`, or
         stage2: { nstlim: 200, maxcyc: 500, ncyc: 100 }
       equilibrate:
         nvt_steps: 100000
-        npt_steps: [100000, 50000, 50000, 50000, 50000, 50000, 50000]
-        restraint_weights: [10.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1]
+        npt_steps: [5000, 95000, 50000, 50000, 50000, 50000, 50000, 50000]
+        restraint_weights: [10.0, 10.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1]
       production:
         total_steps: 100000000                 # 200 ns
         split_segments: 20

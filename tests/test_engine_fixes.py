@@ -383,3 +383,22 @@ def test_cpptraj_concatenates_segments_in_path_with_spaces(tmp_path, periodic_pe
     out = tmp_path / "run with spaces/f_pr"
     assert production.production_complete(out, cfg)
     assert "parm " in (out / "concat.cpptraj.in").read_text()
+
+
+def test_every_equilibration_stage_writes_its_energies(tmp_path, monkeypatch):
+    from mdflow import config, equilibrate
+
+    cfg = config._default_config()
+    seen = {}
+    monkeypatch.setattr(equilibrate.pdblib, "parm_solute_residue_count", lambda parm: 3)
+    monkeypatch.setattr(equilibrate.pdblib, "check_solute_prefix", lambda parm, n: None)
+    def stop(directory, stems, inputs, *args, **kwargs):
+        seen.update(inputs)
+        raise StopIteration
+    monkeypatch.setattr(equilibrate, "run_segments", stop)
+    with pytest.raises(StopIteration):
+        equilibrate.run_equilibrate(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "x.rst7", None)
+    values = [{k: int(v) for k, v in re.findall(r"(nstlim|ntpr|ntwx|ntwr)=(\d+)", text)} for text in seen.values()]
+    assert sum(v["nstlim"] for v in values) == 500000        # 1 ns
+    assert all(v[key] <= v["nstlim"] for v in values for key in ("ntpr", "ntwx", "ntwr"))
+    assert values[1]["nstlim"] == values[1]["ntpr"] == 5000

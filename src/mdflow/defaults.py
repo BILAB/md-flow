@@ -62,16 +62,17 @@ DEFAULT_MIN = {
 }
 
 # --- equilibration / c_eq ------------------------------------------------------
-# Default recipe: NVT 200 ps + 7 NPT stages of 200/100×6 ps with restraint
-# weights 10→0.1 kcal/mol/Å². Override either lengths or weights via
-# system.yaml; the two lists must satisfy len(weights) == 1 + len(npt_steps).
+# Default recipe: NVT 200 ps + NPT 800 ps with restraint weights 10→0.1 kcal/mol/Å².
+# Most of the box change happens in the first 10 ps of NPT. They are a stage of their own,
+# because pmemd on a GPU stops if the box shrinks by more than about 4 % in one run.
+# Override either lengths or weights via system.yaml; the two lists must satisfy len(weights) == 1 + len(npt_steps).
 DEFAULT_EQUIL = {
     "dt": 0.002,
     "temp_init": 100.0,
     "temp_final": 300.0,
     "nvt_steps": 100000,                                            # 200 ps
-    "npt_steps": [100000, 50000, 50000, 50000, 50000, 50000, 50000],
-    "restraint_weights": [10.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1],
+    "npt_steps": [5000, 95000, 50000, 50000, 50000, 50000, 50000, 50000],
+    "restraint_weights": [10.0, 10.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1],
     "restraint_mask_template": ":1-{n_solute_residues} & !@H=",
     "keep_trajectories": True,      # kept for inspection and acceptance checks
     "ntpr": 50000, "ntwx": 5000, "ntwr": 50000,     # ntwx 5000: ~100 frames over the default 1 ns
