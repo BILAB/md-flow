@@ -31,7 +31,7 @@ runs `prepare` and then that stage; the stages between them do not run, and
 | `input.start` | coordinates | stages that run after `prepare` |
 |---|---|---|
 | `minimize` (default) | the system as built | all |
-| `equilibrate` | a minimized structure | equilibration onward. The gate measures the solute CA RMSD from these coordinates |
+| `equilibrate` | a minimized structure | equilibration onward. The gate measures solute RMSD from these coordinates |
 | `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with or without velocities | that stage onward, without the equilibration gate |
 | `mmpbsa` | `input.trajectory` (NetCDF) in place of `input.rst7` | MM/PBSA on that trajectory |
 
@@ -50,15 +50,16 @@ continued from those velocities. A file without velocities gets new ones, drawn
 for each replica at the temperature of that stage. With
 `input.coordinates_only: true`, mdflow treats a restart that holds velocities
 the same way: it reads only the coordinates and the box, as `ntx=1` with
-`irest=0` does in AMBER.
+`irest=0` does in AMBER. A new start begins at 0 ps. A continuation retains
+the time stored in its restart.
 
 A list in `input.rst7` or `input.trajectory` has one file per replica, in the
 order of the replicas, and mdflow stops unless its length equals the value of
 the top-level `replicas` key (3 by default). A single `input.rst7` is used for every
 replica. With `rest_pr`, `pre_pr` or `production`, a single restart that holds
-velocities would start every replica from the same coordinates and velocities,
-so mdflow stops when `replicas` is 2 or more. In that case, give a list, set
-`input.coordinates_only: true` or set `replicas: 1`. A single trajectory is one
+velocities would start every replica from the same state. To continue two or
+more replicas, provide restarts that differ in coordinates, velocities or box.
+Use `input.coordinates_only: true` to draw new velocities instead. A single trajectory is one
 replica: `replicas` is then 1 unless set, and mdflow stops if the same
 trajectory is given for several replicas. MM/PBSA selects frames by number, so
 the times in the trajectory are not used.

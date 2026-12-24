@@ -113,35 +113,48 @@ def free_energy(fraction: float, temperature: float) -> float | None:
     return -GAS_CONSTANT * temperature * math.log(fraction) if fraction > 0 else None
 
 
-def visits(hits: np.ndarray, times: np.ndarray) -> tuple[dict, list[dict]]:
-    """Runs of consecutive NAC frames in one replica: a summary and one row per run.
+def visits(hits: np.ndarray, times: np.ndarray, segments: list[slice] | None = None) -> tuple[dict, list[dict]]:
+    """Summarize runs of consecutive NAC frames within each segment.
 
     A run of n frames lasts n times the frame spacing. A run that touches the
     first or last frame is censored: its full length is not known.
     """
-    steps = np.diff(times)
-    if len(times) < 2 or not np.allclose(steps, steps[0], rtol=1e-6, atol=1e-9):
-        return {"status": "not_estimated", "reason": "Fewer than two frames or uneven frame spacing"}, []
-    step = float(steps[0])
-    padded = np.concatenate([[False], np.asarray(hits, dtype=bool), [False]])
-    change = np.flatnonzero(padded[1:] != padded[:-1])
-    starts, ends = change[::2], change[1::2]
-    lengths = ends - starts
-    censored = (starts == 0) | (ends == len(hits))
-    rows = [{"start_time_ps": float(times[start]), "end_time_ps": float(times[end - 1]), "frames": int(length),
-             "dwell_ps": float(length * step), "censored": bool(cut)}
-            for start, end, length, cut in zip(starts, ends, lengths, censored)]
-    dwell = lengths * step
-    return {"status": "estimated", "frame_step_ps": step, "visits": len(rows),
-            "entries": int((starts > 0).sum()), "exits": int((ends < len(hits)).sum()),
-            "censored_visits": int(censored.sum()),
-            "mean_dwell_ps": float(dwell.mean()) if len(rows) else None,
-            "median_dwell_ps": float(np.median(dwell)) if len(rows) else None,
-            "max_dwell_ps": float(dwell.max()) if len(rows) else None}, rows
+    if segments is None:
+        steps = np.diff(times)
+        if not len(steps) or not np.allclose(steps, steps[0], rtol=1e-6, atol=1e-9):
+            return {"status": "not_estimated", "reason": "Fewer than two frames or uneven frame spacing"}, []
+        segments = [slice(0, len(times))]
+    rows, frame_steps = [], []
+    entries = exits = 0
+    for segment in segments:
+        part, local_times = hits[segment], times[segment]
+        step = float(local_times[1] - local_times[0]) if len(part) > 1 else None
+        if step is not None:
+            frame_steps.append(step)
+        padded = np.concatenate([[False], np.asarray(part, dtype=bool), [False]])
+        change = np.flatnonzero(padded[1:] != padded[:-1])
+        for start, end in zip(change[::2], change[1::2]):
+            entries += int(start > 0)
+            exits += int(end < len(part))
+            rows.append({"start_time_ps": float(local_times[start]), "end_time_ps": float(local_times[end - 1]),
+                         "frames": int(end - start), "dwell_ps": float((end - start) * step) if step else None,
+                         "censored": bool(start == 0 or end == len(part))})
+    dwell = [row["dwell_ps"] for row in rows if row["dwell_ps"] is not None]
+    summary = {"status": "estimated" if frame_steps else "not_estimated",
+               "frame_step_ps": frame_steps[0] if frame_steps and np.allclose(frame_steps, frame_steps[0]) else None,
+               "visits": len(rows), "entries": entries, "exits": exits,
+               "censored_visits": sum(row["censored"] for row in rows),
+               "mean_dwell_ps": float(np.mean(dwell)) if dwell else None,
+               "median_dwell_ps": float(np.median(dwell)) if dwell else None,
+               "max_dwell_ps": max(dwell, default=None)}
+    if not frame_steps:
+        summary["reason"] = "No contiguous segment contains two frames"
+    return summary, rows
 
 
 def nac_statistics(settings: dict, temperature: float, hits: dict[str, dict[str, np.ndarray]],
-                   times: dict[str, np.ndarray], inefficiency: dict[str, dict[str, float | None]],
+                   times: dict[str, np.ndarray], segments: dict[str, list[slice]],
+                   inefficiency: dict[str, dict[str, float | None]],
                    out: Path) -> dict:
     """Interval, formation free energy and visits of every NAC definition.
 
@@ -154,19 +167,23 @@ def nac_statistics(settings: dict, temperature: float, hits: dict[str, dict[str,
         count = int(sum(values.sum() for values in by_replica.values()))
         frames = int(sum(len(values) for values in by_replica.values()))
         fraction = count / frames
-        entry = {"count": count, "frames": frames, "fraction": fraction,
-                 **block_bootstrap([values.astype(float) for values in by_replica.values()],
-                                   settings["block_frames"], settings["resamples"], settings["seed"],
-                                   settings["confidence"]),
+        series = [values[segment].astype(float) for replica, values in by_replica.items()
+                  for segment in segments[replica]]
+        block = settings["block_frames"]
+        if len(series) == 1 and len(series[0]) <= block:
+            interval = {"blocks": 1, "interval": None, "interval_reason": "At least two blocks are required"}
+        else:
+            interval = block_bootstrap(series, block, settings["resamples"], settings["seed"], settings["confidence"])
+        entry = {"count": count, "frames": frames, "fraction": fraction, **interval,
                  "free_energy_kcal_mol": free_energy(fraction, temperature),
                  "statistical_inefficiency_frames": inefficiency[name], "visits": {}}
-        low, high = entry["interval"]
-        entry["free_energy_interval_kcal_mol"] = ([free_energy(high, temperature), free_energy(low, temperature)]
-                                                  if count else None)
+        entry["free_energy_interval_kcal_mol"] = (
+            [free_energy(value, temperature) for value in reversed(entry["interval"])]
+            if count and entry["interval"] is not None else None)
         if not count:
             entry["free_energy_limit_kcal_mol"] = free_energy(1.0 / frames, temperature)
         for replica, values in by_replica.items():
-            entry["visits"][replica], runs = visits(values, times[replica])
+            entry["visits"][replica], runs = visits(values, times[replica], segments[replica])
             rows += [{"definition": name, "replica": replica, **run} for run in runs]
         definitions[name] = entry
     with (out / "nac_visits.csv").open("w", newline="", encoding="utf-8") as stream:

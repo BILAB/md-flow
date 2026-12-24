@@ -29,7 +29,23 @@ def _format(value, digits: int = 4) -> str:
     return "—" if value is None else f"{value:.{digits}g}"
 
 
-def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path) -> list[dict]:
+def _replica_font(names: list[str]):
+    from string import ascii_letters, digits
+    from matplotlib import font_manager
+    from matplotlib.ft2font import FT2Font
+
+    needed = {ord(char) for text in [*names, ascii_letters, digits, " "] for char in text if char != "\n"}
+    default = font_manager.findfont(font_manager.FontProperties())
+    for path in dict.fromkeys([default, *(entry.fname for entry in font_manager.fontManager.ttflist)]):
+        try:
+            if needed.issubset(FT2Font(path).get_charmap()):
+                return font_manager.FontProperties(fname=path)
+        except (OSError, RuntimeError):
+            continue
+    return None
+
+
+def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path):
     try:
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -41,6 +57,12 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
         raise AnalysisError("Report figures require matplotlib>=3.6; install the report extra") from exc
     replicas = [rep for rep in result["replicas"] if rep["status"] == "included"]
     by_replica = {rep["id"]: [f for f in frames if f["replica"] == rep["id"]] for rep in replicas}
+    font = _replica_font(list(by_replica))
+    labels = {name: name if font is not None else f"rep{i}" for i, name in enumerate(by_replica, 1)}
+    replica_labels = None if font is not None else {
+        "title": "Replica labels",
+        "caption": "Figure labels and their replica names.",
+        "columns": ["Figure label", "Replica name"], "rows": [[label, name] for name, label in labels.items()]}
     palette = ["#256b8b", "#b15c26", "#557e3a", "#8a527c", "#645e56"]
     plots = []
 
@@ -59,7 +81,9 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
 
     def save(fig, ax, name, title, caption, legend=True):
         if legend:
-            ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+            key = ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False, prop=font)
+            for label in key.get_texts():
+                label.set_parse_math(False)
         path = directory / f"{name}.png"
         fig.savefig(path, dpi=150)
         plots.append({"name": name, "title": title, "caption": caption,
@@ -79,7 +103,7 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
             time = [f["time_ps"] / 1000 for f in data]
             for label, line, value in parts:
                 ax.plot(time, [value(f) for f in data], "o" if points else line, markersize=2.5,
-                        color=palette[i % len(palette)], linewidth=1, label=f"{rep['id']} {label}".strip())
+                        color=palette[i % len(palette)], linewidth=1, label=f"{labels[rep['id']]} {label}".strip())
         save(fig, ax, name, title, caption)
 
     series("rmsd", "RMSD (Å)", "RMSD under the common protein fit",
@@ -90,7 +114,7 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
     for i, rep in enumerate(replicas):
         rows = rep["rmsf_by_residue"] if by_residue else rep["rmsf"]
         ax.plot([v["residue" if by_residue else "atom"] for v in rows], [v["rmsf_A"] for v in rows],
-                label=rep["id"], color=palette[i % len(palette)], linewidth=1)
+                label=labels[rep["id"]], color=palette[i % len(palette)], linewidth=1)
     save(fig, ax, "rmsf", "Residue fluctuations after fitting" if by_residue else "Atomic fluctuations after fitting",
          "Mass-weighted fluctuation of the selected atoms of each residue around each replica's fitted mean "
          "coordinates." if by_residue else "Fluctuations are measured around each replica's fitted mean coordinates.")
@@ -99,14 +123,16 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
     def component(i):
         return f"PC{i + 1} (Å)" if explained is None else f"PC{i + 1} (Å; {100 * explained[i]:.1f}% of variance)"
 
-    fig, ax = figure("pca", component(0), component(1) if result["pca"]["components"] > 1 else "Replica")
-    for i, rep in enumerate(replicas):
-        data = by_replica[rep["id"]]
-        ax.scatter([f["pc"][0] for f in data],
-                   [f["pc"][1] for f in data] if result["pca"]["components"] > 1 else [i] * len(data),
-                   s=7, alpha=0.55, color=palette[i % len(palette)], label=rep["id"])
-    save(fig, ax, "pca", "Principal components in a common basis",
-         "All included frames share one pooled mean and atom-matched, unweighted PCA basis.")
+    if result["pca"].get("status") != "not_available":
+        two_axes = result["pca"]["components"] > 1
+        fig, ax = figure("pca", component(0), component(1) if two_axes else "Replica")
+        for i, rep in enumerate(replicas):
+            data = by_replica[rep["id"]]
+            ax.scatter([f["pc"][0] for f in data],
+                       [f["pc"][1] for f in data] if two_axes else [i] * len(data),
+                       s=7, alpha=0.55, color=palette[i % len(palette)], label=labels[rep["id"]])
+        save(fig, ax, "pca", "Principal components in a common basis",
+             "All included frames share one pooled mean and atom-matched, unweighted PCA basis.")
     if result["nac_definition"] is not None:
         fig, ax = figure("nac", "Replica", "Fraction of analyzed frames")
         for i, rep in enumerate(replicas):
@@ -114,7 +140,7 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
             ax.bar(i, nac["fraction"], color=palette[i % len(palette)])
             ax.annotate(f"{nac['count']}/{nac['denominator']}", (i, nac["fraction"]),
                         xytext=(0, 5), textcoords="offset points", ha="center", fontsize=9)
-        ax.set_xticks(range(len(replicas)), [r["id"] for r in replicas])
+        ax.set_xticks(range(len(replicas)), list(labels.values()), fontproperties=font, parse_math=False)
         ax.set_ylim(0, 1.12)
         save(fig, ax, "nac", "NAC counts by replica" if result["nac_definition"]["occurrence"]
              else "Configured geometry fractions by replica",
@@ -166,11 +192,11 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
             data = [f for f in by_replica[rep["id"]] if f["clusters"][name] in rows]
             shift = (i - (len(replicas) - 1) / 2) * 0.6 / len(replicas)
             ax.plot([f["time_ps"] / 1000 for f in data], [rows.index(f["clusters"][name]) + shift for f in data],
-                    "o", markersize=2.5, color=palette[i % len(palette)], label=rep["id"])
+                    "o", markersize=2.5, color=palette[i % len(palette)], label=labels[rep["id"]])
         ax.set_yticks(range(len(rows)), ["noise" if number < 0 else str(number) for number in rows])
         ax.set_ylim(len(rows) - 0.5, -0.5)
         save(fig, ax, f"clustering_{index}", f"RMSD clusters over time: {name}",
-             "Cluster of each clustered frame; cluster 0 has the most frames."
+             entry.get("reason", "Cluster of each clustered frame. Cluster 0 has the most frames.")
              + (f" The 10 most populated of {len(entry['clusters'])} clusters are shown."
                 if len(entry["clusters"]) > 10 else "")
              + (" Analyzed frames outside the clustered selection are not drawn."
@@ -210,7 +236,7 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
                     counts = np.bincount([int(round(f["measures"][key])) for f in by_replica[rep["id"]]],
                                          minlength=most + 1)
                     ax.bar(np.arange(most + 1) + (i - (len(replicas) - 1) / 2) * width, counts / counts.sum(),
-                           width * 0.85, color=palette[i % len(palette)], label=rep["id"])
+                           width * 0.85, color=palette[i % len(palette)], label=labels[rep["id"]])
                 ax.set_xticks(range(most + 1))
             save(fig, axes[1], f"measure_{index}", f"Water near the site: {name}",
                  f"Fraction of analyzed frames with each number of water molecules within {entry['first_shell']} Å "
@@ -273,11 +299,11 @@ def _plots(result: dict, frames: list[dict], directory: Path, analysis_dir: Path
             for i, rep in enumerate(replicas):
                 if rep["id"] in thermo:
                     ax.plot([t / 1000 for t in thermo[rep["id"]]["time_ps"]], thermo[rep["id"]][key],
-                            color=palette[i % len(palette)], linewidth=1, label=rep["id"])
+                            color=palette[i % len(palette)], linewidth=1, label=labels[rep["id"]])
         axes[-1].set_xlabel("Time (ns)")
         save(fig, axes[0], "thermo", "Thermodynamic records of the analyzed window",
-             "Instantaneous values from the MD output records inside the analyzed time window.")
-    return plots
+             "Instantaneous values from the MD output records inside the analyzed time windows.")
+    return plots, replica_labels
 
 
 def _criteria_text(definition: dict) -> str:
@@ -353,20 +379,23 @@ def _tables(result: dict) -> dict[str, list[dict]]:
         rows, visit_rows = [], []
         for name, item in population["definitions"].items():
             if item["count"]:
-                low, high = item["free_energy_interval_kcal_mol"]
-                energy = [_format(item["free_energy_kcal_mol"], 3),
-                          f"{_format(low, 3)} to {_format(high, 3)}" if high is not None else f"≥ {_format(low, 3)}"]
+                energy = [_format(item["free_energy_kcal_mol"], 3), "—"]
+                if item["free_energy_interval_kcal_mol"] is not None:
+                    low, high = item["free_energy_interval_kcal_mol"]
+                    energy[1] = (f"{_format(low, 3)} to {_format(high, 3)}" if high is not None
+                                 else f"≥ {_format(low, 3)}")
             else:
                 energy = [f"> {_format(item['free_energy_limit_kcal_mol'], 3)}", "—"]
             inefficiency = [value for value in item["statistical_inefficiency_frames"].values() if value is not None]
             rows.append([name, f"{item['count']} / {item['frames']}", _format(item["fraction"], 3),
-                         f"{_format(item['interval'][0], 3)} to {_format(item['interval'][1], 3)}", *energy,
+                         (f"{_format(item['interval'][0], 3)} to {_format(item['interval'][1], 3)}"
+                          if item["interval"] is not None else item["interval_reason"]), *energy,
                          str(item["blocks"]), _format(max(inefficiency), 3) if inefficiency else "—"])
             for replica, visit in item["visits"].items():
                 visit_rows.append([name, replica] + (
                     [str(visit[key]) for key in ("visits", "entries", "exits")]
                     + [_format(visit[key], 4) for key in ("mean_dwell_ps", "median_dwell_ps", "max_dwell_ps")]
-                    + [str(visit["censored_visits"])] if visit["status"] == "estimated"
+                    + [str(visit["censored_visits"])] if "visits" in visit
                     else [visit["reason"], "—", "—", "—", "—", "—", "—"]))
         percent = f"{100 * settings['confidence']:g}%"
         tables["structure"].append({
@@ -385,18 +414,18 @@ def _tables(result: dict) -> dict[str, list[dict]]:
             "title": "NAC visits",
             "caption": "A visit is a run of consecutive NAC frames and lasts its number of frames times the frame "
                        "spacing. Entries and exits count the crossings of the NAC boundary. A censored visit "
-                       "touches the first or last analyzed frame, so its full length is unknown.",
+                       "touches the first or last frame of a continuous segment. A lone frame has no dwell estimate.",
             "columns": ["Definition", "Replica", "Visits", "Entries", "Exits", "Mean dwell (ps)",
                         "Median dwell (ps)", "Longest dwell (ps)", "Censored"], "rows": visit_rows})
     for name, entry in result.get("clustering", {}).items():
         shown = entry["clusters"][:10]
-        ids = list(shown[0]["by_replica"])
+        ids = [rep["id"] for rep in included]
         tables["structure"].append({
             "title": f"RMSD clusters: {name}",
             "caption": f"{entry['frames_clustered']} of {entry['frames_analyzed']} analyzed frames"
                        + (" (the NAC frames)" if entry["settings"]["frames"] == "nac" else "")
-                       + f" clustered by the {entry['metric']}. Within-cluster distance is the mean RMSD between "
-                       f"the frames of a cluster. The representative is the {entry['representative_rule']}."
+                       + f" clustered by the {entry['metric']}."
+                       + (f" The representative is the {entry['representative_rule']}." if shown else "")
                        + (f" The {len(shown)} most populated of {len(entry['clusters'])} clusters are listed."
                           if len(entry["clusters"]) > len(shown) else "")
                        + (f" {entry['noise_frames']} frames belong to no cluster." if entry["noise_frames"] else ""),
@@ -407,42 +436,53 @@ def _tables(result: dict) -> dict[str, list[dict]]:
                       _format(item["silhouette"], 3), item["representative"]["replica"],
                       str(item["representative"]["frame"]), _format(item["representative"]["time_ps"] / 1000, 5)]
                      for item in shown]})
-    if mmpbsa["status"] == "by_replica" and across:
-        rows = [statistics(name.split(".", 1)[1], item, 5) for name, item in across["quantities"].items()
-                if name.startswith("mmpbsa.")]
-        if rows:
-            unit = next(item["unit"] for name, item in across["quantities"].items() if name.startswith("mmpbsa."))
+    if result["pca"].get("status") == "not_available":
+        tables["structure"].append({"title": "Principal component analysis", "caption": result["pca"]["reason"],
+                                    "columns": ["Measurement", "Status"], "rows": [["PCA", "Not available"]]})
+    def residue_table(residues, title, units, deviation):
+        shown = sorted(residues, key=lambda row: -abs(row["total"]["mean"]))[:10]
+        if shown:
             tables["energy"].append({
-                "title": "Energy terms across replicas",
-                "caption": f"Terms of the binding difference (complex − receptor − ligand) in {unit}. Each replica "
-                           "contributes the mean reported by MMPBSA.py; SD and SE are over replicas.",
-                "columns": ["Term", "n", "Mean", "SD", "SE", *names], "rows": rows})
-        residues = sorted(across.get("mmpbsa_decomposition", []), key=lambda row: -abs(row["total"]["mean"]))[:10]
-        deviation = "SE of total over replicas"
-    else:
-        if mmpbsa["status"] == "parsed" and mmpbsa.get("components"):
+                "title": title,
+                "caption": f"The largest absolute total contributions to the binding difference in {units}. "
+                           "Residue numbers follow the MMPBSA.py complex topology.",
+                "columns": ["Residue", "Partner", "van der Waals", "Electrostatic", "Polar solvation",
+                            "Nonpolar solvation", "Total", deviation],
+                "rows": [[f"{row['resname']} {row['residue']}", row["partner"],
+                          *[_format(row[term]["mean"], 4) for term in ("van_der_waals", "electrostatic",
+                                                                      "polar_solvation", "nonpolar_solvation", "total")],
+                          _format(row["total"].get("std_error", row["total"].get("reported_std_error")), 3)]
+                         for row in shown]})
+
+    if mmpbsa["status"] == "by_replica" and across:
+        groups = across.get("mmpbsa_groups")
+        if groups is None:
+            from .analysis import _mmpbsa_groups
+            groups = _mmpbsa_groups(mmpbsa)
+        for group in groups:
+            names = group["replicas"]
+            label = f"{group['method'].upper()} ({', '.join(names)})"
+            tables["energy"].append({
+                "title": f"Energy terms across replicas — {label}",
+                "caption": f"Terms of the binding difference in {group['units']}. "
+                           f"Receptor {group['receptor_mask']} and substrate {group['substrate_mask']}. "
+                           "Each replica contributes one mean. SD and SE are over replicas.",
+                "columns": ["Term", "n", "Mean", "SD", "SE", *names],
+                "rows": [statistics(name, item, 5) for name, item in group["quantities"].items()]})
+            residue_table(group["decomposition"], f"Largest per-residue contributions — {label}",
+                          group["decomposition_units"], "SE of total over replicas")
+    elif mmpbsa["status"] == "parsed":
+        if mmpbsa.get("components"):
             tables["energy"].append({
                 "title": "Energy terms",
                 "caption": f"Terms of the binding difference (complex − receptor − ligand) in {mmpbsa['units']}. "
-                           "SD and SE are those reported by MMPBSA.py over frames, not corrected for frame correlation.",
+                           "SD and SE are those reported by MMPBSA.py over frames, without a correlation correction.",
                 "columns": ["Term", "Mean", "Reported SD", "Reported SE"],
                 "rows": [[item["name"], _format(item["mean"], 5), _format(item["reported_std_dev"], 5),
                           _format(item["reported_std_error"], 5)] for item in mmpbsa["components"]]})
-        residues = sorted(mmpbsa.get("decomposition", {}).get("residues", []),
-                          key=lambda row: -abs(row["total"]["mean"]))[:10]
-        deviation = "Reported SE of total"
-    if residues:
-        tables["energy"].append({
-            "title": "Largest per-residue contributions",
-            "caption": "The residues with the largest absolute total contribution to the binding difference. "
-                       "Residue numbers follow the MMPBSA.py complex topology, without solvent and ions.",
-            "columns": ["Residue", "Partner", "van der Waals", "Electrostatic", "Polar solvation",
-                        "Nonpolar solvation", "Total", deviation],
-            "rows": [[f"{row['resname']} {row['residue']}", row["partner"],
-                      *[_format(row[term]["mean"], 4) for term in ("van_der_waals", "electrostatic",
-                                                                  "polar_solvation", "nonpolar_solvation", "total")],
-                      _format(row["total"].get("std_error", row["total"].get("reported_std_error")), 3)]
-                     for row in residues]})
+        decomposition = mmpbsa.get("decomposition", {})
+        residue_table(decomposition.get("residues", []), "Largest per-residue contributions",
+                      decomposition.get("units"), "Reported SE of total")
     rows = []
     for section, entries in result.get("measures", {}).items():
         for entry in entries if isinstance(entries, list) else [entries]:
@@ -505,7 +545,7 @@ def write_report(analysis_dir: Path, output_path: Path, *, sampling_dir: Path | 
     assets.mkdir(parents=True, exist_ok=False)
     _json(assets / "status.json", {"status": "running"})
     try:
-        plots = _plots(result, frames, assets, analysis_dir)
+        plots, replica_labels = _plots(result, frames, assets, analysis_dir)
         links = []
         for name in ("result.json", "config.json", "frames.csv", "frames.json", "pca.json"):
             source = analysis_dir / name
@@ -533,6 +573,18 @@ def write_report(analysis_dir: Path, output_path: Path, *, sampling_dir: Path | 
                 if file_hash(pdb_path) != snapshot["pdb_sha256"]:
                     raise AnalysisError("Snapshot PDB changed after sampling")
                 prefix = f"snapshot_{i:03d}"
+                topology = snapshot.get("topology", "selected.parm7")
+                source_topology = (sampling_dir / topology).resolve()
+                if not source_topology.is_relative_to(sampling_dir):
+                    raise AnalysisError("Snapshot topology path escapes its sampling directory")
+                if "topology_sha256" in snapshot and file_hash(source_topology) != snapshot["topology_sha256"]:
+                    raise AnalysisError("Snapshot topology changed after sampling")
+                if topology != "selected.parm7":
+                    topology = f"{prefix}.parm7"
+                    shutil.copyfile(source_topology, assets / topology)
+                    links.append({"name": topology, "relative": topology,
+                                  "data": _data_uri(source_topology, "application/octet-stream")})
+                snapshot["topology"] = topology
                 shutil.copyfile(pdb_path, assets / f"{prefix}.pdb")
                 shutil.copyfile(native_path, assets / f"{prefix}.rst7")
                 # Export paths are relative to the copied manifest, not to the
@@ -555,6 +607,7 @@ def write_report(analysis_dir: Path, output_path: Path, *, sampling_dir: Path | 
         links.append({"name": "writing_template.html", "relative": "writing_template.html",
                       "data": _data_uri(assets / "writing_template.html", "text/html")})
         context = {"result": result, "plots": plots, "tables": _tables(result),
+                   "replica_labels": replica_labels,
                    "snapshots": snapshots, "links": links,
                    "assets_name": assets.name, "writing": writing,
                    "report_css": template_dir.joinpath("report.css").read_text(encoding="utf-8"),

@@ -12,6 +12,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List
 
+import numpy as np
+
+
+def image_shifts(displacements, box):
+    """Lattice shifts to the images used by OpenMM's periodic forces."""
+    delta = np.array(displacements, dtype=float, copy=True)
+    shifts = np.empty(delta.shape, dtype=np.int64)
+    for axis in (2, 1, 0):
+        shifts[..., axis] = -np.floor(delta[..., axis] / box[axis, axis] + 0.5)
+        delta += shifts[..., axis, None] * box[axis]
+    return shifts
+
 # &cntrl keys the OpenMM engine understands. Keys that only tune pmemd/sander
 # internals and have no physical meaning for another engine are accepted and
 # ignored (IGNORED_CNTRL); every other key raises, so a template change cannot

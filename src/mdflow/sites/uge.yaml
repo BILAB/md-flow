@@ -6,8 +6,9 @@ queue: default
 walltime: "08:00:00"
 ngpus: 1
 ncpus: 16
-# resource requests your cluster needs, each written as '#$ -l <entry>', e.g. a GPU:
-uge_resources: []                               # _TODO_ e.g. ["gpu=1"]
+uge_gpu_resource: null                          # _TODO_ GPU resource name
+uge_parallel_env: null                          # _TODO_ parallel environment name
+uge_resources: []                               # additional resource requests
 modules: []                                     # _TODO_
 # AMBER ≥ 24: AmberTools and pmemd ship as separate trees. Source both.
 amber_sh: /path/to/ambertools/amber.sh          # _TODO_
@@ -17,4 +18,3 @@ conda_init: ~/miniconda3/etc/profile.d/conda.sh # _TODO_
 conda_env: mdflow                            # _TODO_
 node_select: ""
 extra_pbs_directives: []
-mpi_np_minimize: 16

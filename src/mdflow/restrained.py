@@ -62,7 +62,7 @@ def run_rest_pr(cfg: Dict, rundir: Path, parm: Path, start_rst: Path,
               for k, (stem, n) in enumerate(zip(stems, steps), start=1)}
     aux = {"disang.rst": rlib.disang_text(cfg["restraints"]["distance"], parm)}
     run_segments(d, stems, inputs, parm, start_rst, lambda: _engine(cfg), _run,
-                 force=force, aux=aux, label="rest_pr")
+                 force=force, aux=aux, label="rest_pr", engine_name=cfg["md"].get("engine", "pmemd"))
     return d / f"{stems[-1]}.rst7"
 
 
@@ -83,5 +83,5 @@ def run_pre_pr(cfg: Dict, rundir: Path, parm: Path, start_rst: Path,
             "nstlim": sec["steps_per_rung"], "disang": f"dist{i}.rst",
             "dumpave": f"{stem}_dist.dat", "ig": segment_seed(cfg, replica, "pre_pr", i)})
     run_segments(d, stems, inputs, parm, start_rst, lambda: _engine(cfg), _run,
-                 force=force, aux=aux, label="pre_pr")
+                 force=force, aux=aux, label="pre_pr", engine_name=cfg["md"].get("engine", "pmemd"))
     return d / f"{stems[-1]}.rst7"

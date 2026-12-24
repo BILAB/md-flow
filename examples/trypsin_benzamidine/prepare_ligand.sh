@@ -42,6 +42,21 @@ PY
 antechamber -i BEN.pdb -fi pdb -o BEN.prep -fo prepi \
     -c abcg2 -at gaff2 -nc 1 -m 1 -rn BEN -pf n
 
+# antechamber rounds the charges to 0.001, and their sum is off the net charge by that much.
+# Put the difference on the atom with the largest charge, so that the system is neutral.
+python - <<'PY'
+import re
+
+lines = open("BEN.prep").read().splitlines()
+rows = [i for i, ln in enumerate(lines) if len(ln.split()) >= 11 and ln.split()[0].isdigit()]
+q = {i: float(lines[i].split()[10]) for i in rows}
+off = 1 - sum(q.values())
+i = max(q, key=lambda k: abs(q[k]))
+lines[i] = re.sub(r"-?\d+\.\d+(?=\s*$)", f"{q[i] + off:.6f}", lines[i])
+open("BEN.prep", "w").write("\n".join(lines) + "\n")
+print(f"BEN.prep: net charge {sum(q.values()):.6f} set to 1 ({off:+.6f} on atom {lines[i].split()[1]})")
+PY
+
 parmchk2 -i BEN.prep -f prepi -o frcmod.BEN -s gaff2
 
 echo "Wrote BEN.prep and frcmod.BEN — ready for mdflow run."

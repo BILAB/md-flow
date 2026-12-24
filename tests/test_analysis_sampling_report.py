@@ -414,14 +414,13 @@ def test_real_coordinate_and_box_validation(tmp_path, kind):
     path, config = _synthetic(tmp_path)
     natoms = 8 if kind == "atoms" else 9
     trajectory = NetCDFTraj.open_new(str(tmp_path / "invalid.nc"), natoms,
-                                    box=kind != "reference_box")
+                                    box=True)
     for i in range(4):
         xyz = np.zeros((natoms, 3))
         if kind == "nonfinite":
             xyz[0, 0] = np.nan
         trajectory.add_coordinates(xyz)
-        if kind != "reference_box":
-            trajectory.add_box([40, 40, 40, 90, 90, 90])
+        trajectory.add_box([0 if kind == "reference_box" else 40, 40, 40, 90, 90, 90])
         trajectory.add_time(i * 10)
     trajectory.close()
     if kind == "reference_box":
@@ -1365,7 +1364,8 @@ def test_real_closest_waters_give_every_snapshot_the_same_atoms(tmp_path):
     assert manifest["snapshots"][0]["atoms"] == 15
     for arguments, message in [({"water_mask": ":WAT@O"}, "whole water residues"),
                                ({"closest_waters": 5}, "offers 4"),
-                               ({"closest_to": "@13"}, "across the periodic boundary"),
-                               ({"mask": "@1-6,13"}, "change the atom order")]:
+                               ({"closest_to": "@13"}, "across the periodic boundary")]:
         with pytest.raises(AnalysisError, match=message):
             sample_snapshots(out, tmp_path / f"rejected_{len(message)}", **{**site, **arguments})
+    with_ion = sample_snapshots(out, tmp_path / "with_ion", mask="@1-6,13", **site)
+    assert with_ion["snapshots"][1]["topology"] != with_ion["snapshots"][0]["topology"]

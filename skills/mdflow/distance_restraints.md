@@ -25,10 +25,11 @@ restraints:
       k: 2.0
 ```
 
-The selector grammar is `[chain:]resnum@atom_name`. `resnum` is the sequential
-residue index of the tleap topology (1..N in input order, solvent and ions after),
-not the PDB residue number. The chain prefix is optional; when given, it must be
-the chain that residue had in the input structure, or the restraint is rejected.
+The selector grammar is `[chain:]INDEX@ATOM`. `INDEX` is the sequential residue
+index of the topology (1..N in input order, solvent and ions after), not the residue
+number of the input. The optional chain prefix must be the chain that residue had in
+the input, or the restraint is rejected. For mmCIF input, look the index up in
+`a_top/residue_map.json`.
 
 When `restraints.distance` is non-empty, the restraints act in minimize,
 equilibrate, rest_pr and pre_pr (and in production if

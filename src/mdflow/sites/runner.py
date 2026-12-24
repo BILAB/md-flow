@@ -221,8 +221,18 @@ def render_submit_script(
                          f"digits, '_', '.', '-' (at most 63 characters)")
     walltime = site.get("walltime") or "08:00:00"
     queue = site.get("queue") or "default"
-    ngpus = int(site.get("ngpus", 1))
-    ncpus = int(site.get("ncpus", 16))
+    ngpus = site.get("ngpus", 1)
+    ncpus = site.get("ncpus", 16)
+    if ncpus < 1:
+        raise ValueError("hpc.ncpus must be at least 1")
+    if ngpus < 0:
+        raise ValueError("hpc.ngpus must be 0 or more")
+    mpi_np = site.get("mpi_np_minimize")
+    if mpi_np is None:
+        mpi_np = ncpus
+    if not 1 <= mpi_np <= ncpus:
+        raise ValueError(f"hpc.mpi_np_minimize must be between 1 and hpc.ncpus ({ncpus}). "
+                         "Omit it to use all allocated CPUs.")
     node_select = (site.get("node_select") or "").strip()
     select_clause = (
         f"select=1:ncpus={ncpus}:ngpus={ngpus}"
@@ -236,13 +246,27 @@ def render_submit_script(
         if ngpus:
             directives.insert(0, f"#SBATCH --gres=gpu:{ngpus}")
     if scheduler == "uge":
-        directives = [f"#$ -l {r}" for r in (site.get("uge_resources") or [])] + directives
+        uge = []
+        if site.get("queue"):
+            uge.append(f"#$ -q {queue}")
+        if ngpus:
+            gpu_resource = (site.get("uge_gpu_resource") or "").strip()
+            if not gpu_resource:
+                raise ValueError("Set hpc.uge_gpu_resource to the UGE GPU resource name, "
+                                 "or set hpc.ngpus to 0.")
+            uge.append(f"#$ -l {gpu_resource}={ngpus}")
+        if ncpus > 1:
+            parallel_env = (site.get("uge_parallel_env") or "").strip()
+            if not parallel_env:
+                raise ValueError("Set hpc.uge_parallel_env to the UGE parallel environment name, "
+                                 "or set hpc.ncpus to 1.")
+            uge.append(f"#$ -pe {parallel_env} {ncpus}")
+        directives = uge + [f"#$ -l {r}" for r in (site.get("uge_resources") or [])] + directives
     modules_block = _modules_block(site.get("modules", []) or [])
     amber_block = _amber_block(site.get("amber_sh"), site.get("pmemd_sh"))
     conda_block = _conda_block(site.get("conda_init"), site.get("conda_env"))
     extra_env_block = _extra_env_block(site.get("extra_env"))
     gmx_bin = site.get("gromacs_bin") or "gmx"
-    mpi_np = site.get("mpi_np_minimize", min(ncpus, 16))
 
     cli = ("mdflow run -c " + shlex.quote(str(config_path))
            + " -w " + shlex.quote(str(workdir)))

@@ -10,10 +10,11 @@ temperature, auditing or resuming a stage, or analysing with cpptraj.
   the driver's stage list first, then check charge, ion counts, box and atom count
   on **one** unit before widening. An exit code says none of that.
 - **NPT shrinks by 14 % and stops with `Periodic box dimensions have changed too
-  much`** → a hand-written tleap build starts at 0.85 g/cm³ → run `setBox mol
-  centers` after `solvateBox` (mdflow's re-solvate step does). For any new build,
-  compute the initial density with parmed and compare it with the other units
-  (about 0.95 g/cm³).
+  much`** → a hand-written tleap build starts at about 0.8 g/cm³, because
+  `solvateBox` leaves empty space between the periodic images → `prepare` shrinks
+  the box to the atoms and removes the water that then overlaps at the faces
+  (about 0.91 g/cm³). For a build made elsewhere, compute the initial density
+  with parmed and do the same, or run `setBox mol centers` after `solvateBox`.
 - **pmemd.MPI does not start** → the `mpirun` first on PATH (a conda Hydra build)
   is not the MPI that pmemd.MPI was linked against → put the matching MPI first on
   PATH and check `which mpirun`.

@@ -99,12 +99,14 @@ def plan_measures(config: dict, top) -> dict:
     return plan
 
 
-def measure_commands(plan: dict) -> list[str]:
+def measure_commands(plan: dict, *, periodic: bool = False) -> list[str]:
     """cpptraj actions on the imaged frames, before the fit to the reference."""
     commands = []
     for i, entry in enumerate(plan["hbonds"]):
         command = (f"hbond Hb{i} donormask {entry['donor_mask']} acceptormask {entry['acceptor_mask']} "
                    f"dist {entry['distance']!r} angle {entry['angle']!r} avgout hbond_{i}.dat")
+        if periodic:
+            command += " image"
         if entry.get("bridging_water_mask") is not None:
             water = f"({entry['bridging_water_mask']})&@/O"
             command += (f" solventdonor {water} solventacceptor {water} solvout hbond_{i}_solvent.dat"

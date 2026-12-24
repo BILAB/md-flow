@@ -29,8 +29,16 @@ claude --plugin-dir /absolute/path/to/mdflow
 ```
 
 For Codex, copy both bundles into `~/.agents/skills/` or import the repository's
-`.codex-plugin/plugin.json` through a supported plugin import. Antigravity uses
-`.antigravity-plugin/plugin.json`; `agy plugin validate --strict .` checks it.
+`.codex-plugin/plugin.json` through a supported plugin import.
+
+For Antigravity, build a plugin directory with the manifest, skills and
+license. Run the strict check on that directory from the repository root.
+
+```bash
+plugin_dir=$(mktemp -d)
+cp -R .antigravity-plugin skills LICENSE "$plugin_dir/"
+agy plugin validate --strict "$plugin_dir"
+```
 
 `skills/mdflow/` ships:
 

@@ -13,7 +13,9 @@ cd examples/1ubq_protein
 mdflow run -c system.yaml --to production
 ```
 
-Expected total runtime on a single workstation GPU: ~3-5 minutes.
+The example uses CPU sander from the environment in `conda-env.yml`.
+The installation check took about 25 seconds on a test machine with two CPU
+threads available (serial sander).
 
 ## Reason for omitting the mmpbsa stage
 

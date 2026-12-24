@@ -9,13 +9,13 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Dict, List
 
 from . import pdb as pdblib
+from .analysis import AnalysisError, _table, atom_indices, atom_mask, load_topology, run_cpptraj
 from .completion import eq_stems
 
 _NSTEP = re.compile(r"NSTEP\s*=\s*\d+\s+TIME\(PS\)\s*=\s*\S+\s+TEMP\(K\)\s*=\s*(\S+)")
@@ -29,19 +29,44 @@ def read_md_out(out_path: Path) -> Dict[str, float | None]:
     return {"temp_end": float(inst[-1]) if inst else None}
 
 
-def ca_rmsd(parm: Path, ref: Path, rst: Path, n_solute: int, log: Path) -> float | None:
-    """CA RMSD (fitted on the solute CA) of `rst` against `ref`, via cpptraj."""
-    if not shutil.which("cpptraj"):
-        return None
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "r.dat"
-        script = (f"parm {parm}\nreference {ref} [s]\ntrajin {rst}\n"
-                  f"rms fitca :1-{n_solute}@CA ref [s] out {out}\nrun\nquit\n")
-        proc = subprocess.run(["cpptraj"], input=script, text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        log.write_text(proc.stdout)
-        rows = [line.split() for line in out.read_text().splitlines()[1:]] if out.is_file() else []
-        return float(rows[0][1]) if rows and len(rows[0]) > 1 else None
+def ca_rmsd(parm: Path, ref: Path, rst: Path, n_solute: int, log: Path,
+            settings: dict) -> tuple[float | None, str]:
+    """Fit and measure RMSD on the selected atoms."""
+    top = load_topology(parm)
+    if "rmsd_mask" in settings:
+        mask = settings["rmsd_mask"]
+        try:
+            count = len(atom_indices(top, mask, allow_empty=True))
+        except AnalysisError as exc:
+            raise AnalysisError("md.gate.rmsd_mask must be a static Amber mask selecting at least three atoms") from exc
+    else:
+        solute = [atom for atom in top.atoms if atom.residue.idx < n_solute and atom.atomic_number > 1]
+        alpha = [atom for atom in solute if atom.name == "CA" and atom.atomic_number == 6]
+        backbone = [atom for atom in solute if atom.name in {"N", "CA", "C", "O", "OXT"}
+                    and (atom.name != "CA" or atom.atomic_number == 6)]
+        chosen = next((atoms for atoms in (alpha, backbone) if len(atoms) >= 3), solute)
+        count = len(chosen)
+        mask = atom_mask([atom.idx for atom in chosen]) if chosen else ""
+    if count < 3:
+        raise AnalysisError(f"Gate RMSD mask {mask!r} selects {count} atoms. "
+                            "Set md.gate.rmsd_mask to a mask selecting at least three atoms")
+    executable = shutil.which("cpptraj")
+    if executable is None:
+        return None, mask
+    with tempfile.TemporaryDirectory(dir=log.parent) as tmp:
+        directory = Path(tmp)
+        for name, source in (("system.parm7", parm), ("ref.rst7", ref), ("eq.rst7", rst)):
+            (directory / name).symlink_to(source.resolve())
+        try:
+            run_cpptraj(executable, directory, ["parm system.parm7", "reference ref.rst7",
+                                                "trajin eq.rst7", f"rms Drift {mask} reference out rmsd.dat"],
+                        "gate")
+            return float(_table(directory / "rmsd.dat", 1, 2)[0, 1]), mask
+        except (RuntimeError, AnalysisError):
+            return None, mask
+        finally:
+            output = (directory / "gate.log").read_text(encoding="utf-8", errors="replace")
+            log.write_text(output, encoding="utf-8")
 
 
 def nc_frames(paths: List[Path]) -> int:
@@ -80,9 +105,9 @@ def run_gate(cfg: Dict, rundir: Path, a_top: Path, reference: Path | None = None
     res["temp"] = {"value": t, "target": target, "tol_K": g["temp_tol_K"],
                    "pass": t is not None and abs(t - target) < g["temp_tol_K"]}
 
-    r = ca_rmsd(a_top / "complex.parm7", reference or Path(rundir) / "b_min" / "min2.rst7",
-                c_eq / f"{stems[-1]}.rst7", n_solute, c_eq / "gate_cpptraj.log")
-    res["drift"] = {"value": r, "max_A": g["ca_rmsd_max_A"],
+    r, fit_mask = ca_rmsd(a_top / "complex.parm7", reference or Path(rundir) / "b_min" / "min2.rst7",
+                          c_eq / f"{stems[-1]}.rst7", n_solute, c_eq / "gate_cpptraj.log", g)
+    res["drift"] = {"value": r, "mask": fit_mask, "max_A": g["ca_rmsd_max_A"],
                     "pass": r is not None and r < g["ca_rmsd_max_A"]}
     if r is None:
         res["drift"]["note"] = "RMSD not measured: cpptraj is not on PATH or failed (see gate_cpptraj.log)"

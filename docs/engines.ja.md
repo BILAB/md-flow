@@ -4,6 +4,8 @@
 
 デフォルトの MD エンジンは pmemd で、`md.engine` に `sander` または `openmm` を指定すると切り替わります。pmemd の入手方法は [pmemd と sander](#pmemd-と-sander) を参照してください。
 
+sander または pmemd で拘束付きのセグメントを始める前に、mdflow は周期境界で分かれた分子をつなぎ、拘束する原子を力の計算に使う周期像にそろえます。座標を移動した場合は、移動後のリスタートファイルのハッシュを `run_record.jsonl` に記録します。OpenMM は計算中に周期像を選びます。斜交周期箱でも、拘束力の計算と、拘束した距離や角度の記録には同じ規則を使います。
+
 ## pmemd と sander
 
 MD の実行エンジンには pmemd、sander、OpenMM を選択できます。pmemd は非商用の利用なら無料、sander と OpenMM は無料のオープンソースです。デフォルトの MD エンジンの pmemd を利用する場合、<https://ambermd.org/GetAmber.php> からインストールして、その `amber.sh` を source してください。`md.engine` が未指定かつ pmemd が無い場合、mdflow はその旨を示して停止します。`md.engine: sander` を指定すると、代わりに AmberTools の `sander` を CPU で実行できますが、速度が遅いため、テストと小さな系以外には非推奨です。
@@ -20,7 +22,7 @@ pip install nv-openmm-plugin              # optional: NVIDIA cuPotential (Linux,
 
 ## MPI 版の AmberTools
 
-conda-forge 版の AmberTools は MPI なしでビルドされているため、MM/PBSA の計算にはデフォルトで逐次版の `MMPBSA.py` を使用します。クラスタ上の環境など、`MMPBSA.py.MPI` と `mpirun` を含む AmberTools が `PATH` の上位にあれば、そちらを使用します。
+クラスタの環境のように、`MMPBSA.py.MPI` と `mpirun`、その MPI 用にビルドされた `mpi4py` がそろっていれば、MM/PBSA の計算に `MMPBSA.py.MPI` を使用します。conda-forge 版の AmberTools のようにどれかが欠けている場合は、逐次版の `MMPBSA.py` を使用し、その理由を表示します。
 
 ```bash
 source /path/to/ambertools/amber.sh   # optional: AmberTools with MMPBSA.py.MPI

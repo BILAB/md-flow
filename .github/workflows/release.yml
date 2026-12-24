@@ -58,7 +58,7 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: |
           v="${GITHUB_REF_NAME#v}"
-          awk -v h="## [${v}]" 'index($0, h) == 1 {on = 1; next} on && /^## \[/ {exit} on' \
+          awk -v h="## [${v}]" 'index($0, h) == 1 {on = 1; next} on && /^## / {exit} on' \
             CHANGELOG.md > notes.md
           test -s notes.md
       - name: Create the release

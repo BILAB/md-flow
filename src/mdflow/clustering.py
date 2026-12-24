@@ -136,11 +136,18 @@ def run_clustering(plans: list[dict], out: Path, executable: str, top, replica_d
             inputs = ["trajin subset.nc"]
         command = cluster_command(plan)
         run_cpptraj(executable, directory, ["parm selected.parm7", *inputs, "createcrd Frames", command], "cluster")
-        table = _table(directory / "cnum.dat", len(selected), 2)
-        if not np.array_equal(table[:, 0], np.arange(1, len(selected) + 1)):
-            raise AnalysisError("cpptraj cluster frame numbering differs from the selected frames")
-        labels = table[:, 1].astype(int)
-        info = (directory / "info.dat").read_text()
+        no_clusters = (plan["method"] == "dbscan"
+                       and "No clusters found." in (directory / "cluster.log").read_text(errors="replace"))
+        if no_clusters:
+            labels = np.full(len(selected), -1, dtype=int)
+            (directory / "cnum.dat").write_text("#Frame Cluster\n" + "".join(
+                f"{index} -1\n" for index in range(1, len(selected) + 1)))
+        else:
+            table = _table(directory / "cnum.dat", len(selected), 2)
+            if not np.array_equal(table[:, 0], np.arange(1, len(selected) + 1)):
+                raise AnalysisError("cpptraj cluster frame numbering differs from the selected frames")
+            labels = table[:, 1].astype(int)
+        info = "" if no_clusters else (directory / "info.dat").read_text()
         quality = {}
         for key, pattern in QUALITY.items():
             match = re.search(pattern, info)
@@ -153,7 +160,7 @@ def run_clustering(plans: list[dict], out: Path, executable: str, top, replica_d
                 if len(fields) >= 2 and not line.startswith("#"):
                     silhouette[int(fields[0])] = float(fields[1])
         clusters = []
-        for row in _summary_rows(directory / "summary.dat"):
+        for row in ([] if no_clusters else _summary_rows(directory / "summary.dat")):
             number, count, representative = int(row[0]), int(row[1]), int(row[5])
             members = selected[labels == number]
             if len(members) != count or not 1 <= representative <= len(selected) \
@@ -169,7 +176,7 @@ def run_clustering(plans: list[dict], out: Path, executable: str, top, replica_d
                 "silhouette": silhouette.get(number), "by_replica": by_replica,
                 "representative": {key: frame[key] for key in ("index", "replica", "stage", "source",
                                                                "frame", "time_ps")}})
-        if not clusters:
+        if not clusters and not no_clusters:
             raise AnalysisError(f"clustering entry {plan['id']}: no cluster was formed")
         if len(clusters) < 2:  # the indices compare clusters with each other
             quality = dict.fromkeys(quality)
@@ -187,5 +194,8 @@ def run_clustering(plans: list[dict], out: Path, executable: str, top, replica_d
             "frames_clustered": int(len(selected)), "frames_analyzed": len(frames),
             "noise_frames": int((labels < 0).sum()), "cpptraj_command": command, "quality": quality,
             "data_dir": directory.name, "clusters": clusters}
-        artifacts += [f"{directory.name}/{name}" for name in ("cnum.dat", "summary.dat", "info.dat")]
+        if no_clusters:
+            summaries[plan["id"]].update(status="not_available", reason="DBSCAN classified every frame as noise")
+        names = ("cnum.dat", "cluster.log") if no_clusters else ("cnum.dat", "summary.dat", "info.dat")
+        artifacts += [f"{directory.name}/{name}" for name in names]
     return summaries, artifacts

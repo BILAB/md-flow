@@ -29,29 +29,20 @@ from typing import Dict, List
 
 
 def _resolve_atom_index(parm, selector: str, chains: Dict[int, str] | None = None) -> int:
-    """Resolve a `[chain:]resnum@atomname` selector to a 1-based AMBER iat.
+    """Resolve a `[chain:]INDEX@ATOM` selector to a 1-based AMBER atom index.
 
-    `resnum` is the sequential residue index of the tleap topology, not the PDB
-    residue number. A chain prefix does not change that; when `chains` (from
-    topology_residue_chains) is given it is checked against the chain that residue
-    had in the input, so a prefix that does not match is an error rather than
-    silently ignored.
+    INDEX is the sequential residue index of the topology, not the residue number of
+    the input. A chain prefix is checked against `chains`, the chain that each residue
+    had in the input.
     """
-    chain = None
-    if ":" in selector:
-        chain, selector = selector.split(":", 1)
-        chain = chain.strip() or None
-    if "@" not in selector:
-        raise ValueError(f"distance restraint atom selector missing '@': {selector}")
-    res_part, atom_name = selector.split("@", 1)
-    res_part = res_part.strip()
+    residue, at, atom_name = selector.rpartition("@")
+    chain, _, index = residue.rpartition(":")
+    chain = chain.strip() or None
     atom_name = atom_name.strip()
-
-    # AMBER mask-style :NUMBER@NAME — parmed uses 1-based residue indexing.
-    try:
-        target_res = int(res_part)
-    except ValueError as e:  # pragma: no cover
-        raise ValueError(f"cannot parse residue number from '{res_part}'") from e
+    if not at or not index.strip().isdigit():
+        raise ValueError(f"restraints.distance atom {selector!r}: write :INDEX@ATOM, where INDEX is "
+                         "the sequential residue index of the topology")
+    target_res = int(index)
 
     matches: List[int] = []
     for i, atom in enumerate(parm.atoms, start=1):
@@ -65,7 +56,8 @@ def _resolve_atom_index(parm, selector: str, chains: Dict[int, str] | None = Non
             matches.append(i)
     if not matches:
         raise ValueError(
-            f"no atom matched '{selector}' in topology (residue {target_res}, atom {atom_name})"
+            f"no atom matched '{selector}' in topology (residue {target_res}, atom {atom_name}). "
+            "Use an atom name and residue from the topology."
         )
     if len(matches) > 1:
         raise ValueError(
@@ -74,12 +66,12 @@ def _resolve_atom_index(parm, selector: str, chains: Dict[int, str] | None = Non
     if chain is not None and chains is not None:
         if target_res not in chains:
             raise ValueError(
-                f"selector '{chain}:{selector}': residue {target_res} is not in the input "
+                f"selector '{selector}': residue {target_res} is not in the input "
                 "structure's mapped solute (solvent/ion chains cannot be recovered after "
                 "reordering or addition); drop the prefix")
         if chains[target_res] != chain:
             raise ValueError(
-                f"selector '{chain}:{selector}': residue {target_res} is in chain "
+                f"selector '{selector}': residue {target_res} is in chain "
                 f"'{chains[target_res]}' of the input. The number is the sequential "
                 f"residue index of the topology, not the PDB residue number.")
     return matches[0]
@@ -91,8 +83,7 @@ def disang_text(restraints: List[Dict], parm_path: str | Path,
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "disang.rst"
-        ref = reference_pdb or Path(parm_path).parent / "complex_orig.pdb"
-        emit_disang(restraints, parm_path, out, reference_pdb=ref)
+        emit_disang(restraints, parm_path, out, reference_pdb=reference_pdb)
         return out.read_text()
 
 
@@ -113,26 +104,25 @@ def emit_disang(
 ) -> int:
     """Emit a disang.rst file. Returns the number of restraints written.
 
-    `reference_pdb` (default: complex_orig.pdb next to the parm7, written by
-    prepare) is used to check chain prefixes in the selectors."""
+    The source structure from prepare is used to check chain prefixes."""
     from .render import atomic_write_text
     if not restraints:
         atomic_write_text(out_path, "")
         return 0
-    from .topology import _evict_amber_parmed
+    from .topology import _evict_amber_parmed, prepared_reference
     _evict_amber_parmed()
     import parmed as pmd  # type: ignore
     parm = pmd.load_file(str(parm_path))
-    ref = Path(reference_pdb) if reference_pdb else Path(parm_path).parent / "complex_orig.pdb"
-    from .pdb import topology_residue_chains
-    needs_chains = any(":" in a and a.split(":", 1)[0].strip()
+    from .pdb import topology_residue_sources
+    needs_chains = any(a.rsplit("@", 1)[0].rpartition(":")[0].strip()
                       for r in restraints for a in (r.get("atoms") or []))
-    chains = topology_residue_chains(parm, ref) if ref.is_file() and needs_chains else None
-    if chains is None and any(":" in a and a.split(":", 1)[0].strip()
-                              for r in restraints for a in (r.get("atoms") or [])):
-        import sys
-        print(f"[mdflow] WARNING: {ref} not found; chain prefixes in restraint selectors "
-              f"are not checked", file=sys.stderr)
+    chains = None
+    if needs_chains:
+        ref = Path(reference_pdb) if reference_pdb else prepared_reference(Path(parm_path).parent)
+        if not ref.is_file():
+            raise ValueError("restraints.distance needs the input structure to check chain prefixes. "
+                             "Run prepare with input.pdb or write :INDEX@ATOM.")
+        chains = {i: r["chain"] for i, r in topology_residue_sources(parm, ref).items()}
     lines: List[str] = []
     n = 0
     for r in restraints:
@@ -164,3 +154,91 @@ def emit_disang(
 
 def has_restraints(cfg: Dict) -> bool:
     return bool((cfg.get("restraints") or {}).get("distance"))
+
+
+def image_amber_restraints(parm: Path, start: Path, mdin_text: str, directory: Path,
+                           stem: str, reference: Path | None = None) -> tuple[Path, Path | None]:
+    """Make bonded molecules whole and put their restrained atoms in compatible images."""
+    import numpy as np
+    from .amber_input import image_shifts, parse_disang, parse_mdin
+    from .openmm_engine import write_ncrst
+    from .topology import _read_restart
+
+    mdin = parse_mdin(mdin_text)
+    disang = mdin.files.get("DISANG")
+    nmr = parse_disang((directory / disang).read_text()) if disang else []
+    positional = reference is not None and mdin.get("ntr") == 1 and mdin.get("restraint_wt", 0) != 0
+    if not nmr and not positional:
+        return start, reference
+
+    state = _read_restart(start)
+    from parmed import load_file, unit
+    from parmed.amber.mask import AmberMask
+
+    top = load_file(str(parm))
+    box = np.asarray(state.box_vectors.value_in_unit(unit.angstrom))
+    coordinates = np.asarray(state.coordinates).reshape(-1, 3)
+    natom = len(coordinates)
+    bonds = [(bond.atom1.idx, bond.atom2.idx) for bond in top.bonds]
+    edges = list(bonds)
+    for restraint in nmr:
+        indices = [i - 1 for i in restraint.iat]
+        center = indices[1]
+        edges.extend((center, other) for other in indices[::2])
+
+    ref_state = None
+    if positional and reference != start:
+        ref_state = _read_restart(reference)
+        ref_coords = np.asarray(ref_state.coordinates).reshape(-1, 3)
+        coordinates = np.concatenate((coordinates, ref_coords))
+        edges.extend((i + natom, j + natom) for i, j in bonds)
+        mask = AmberMask(top, str(mdin.get("restraintmask"))).Selection()
+        edges.extend((i, i + natom) for i, selected in enumerate(mask) if selected)
+
+    if not edges:
+        return start, reference
+    i, j = np.asarray(edges).T
+    shifts = image_shifts(coordinates[j] - coordinates[i], box)
+    if not np.any(shifts):
+        return start, reference
+
+    # Each edge fixes the difference in lattice shifts of its two atoms.
+    neighbors = [[] for _ in coordinates]
+    for a, b, shift in zip(i, j, shifts.tolist()):
+        neighbors[a].append((b, shift))
+        neighbors[b].append((a, tuple(-x for x in shift)))
+    offsets = [None] * len(coordinates)
+    for root in range(len(coordinates)):
+        if offsets[root] is not None:
+            continue
+        offsets[root] = (0, 0, 0)
+        pending = [root]
+        while pending:
+            atom = pending.pop()
+            for other, shift in neighbors[atom]:
+                offset = tuple(x + y for x, y in zip(offsets[atom], shift))
+                if offsets[other] is None:
+                    offsets[other] = offset
+                    pending.append(other)
+                elif offsets[other] != offset:
+                    raise ValueError("restraints.distance or md.equilibrate.restraint_mask_template: "
+                                     "the restrained atoms cannot share a periodic image with whole "
+                                     "molecules. Use md.engine: openmm or change the atom selection.")
+
+    offsets = np.asarray(offsets)
+
+    def write_image(source, restart, coords, moves, suffix):
+        if not np.any(moves):
+            return source
+        target = directory / f"{stem}.{suffix}.rst7"
+        write_ncrst(str(target), coords + moves @ box,
+                    restart.velocities if restart.hasvels else None, restart.box,
+                    float(restart.time or 0.0), "mdflow restraint imaging")
+        return target
+
+    imaged = write_image(start, state, coordinates[:natom], offsets[:natom], "imaged")
+    if ref_state is not None:
+        reference = write_image(reference, ref_state, coordinates[natom:], offsets[natom:], "imaged-ref")
+    elif reference == start:
+        reference = imaged
+    return imaged, reference

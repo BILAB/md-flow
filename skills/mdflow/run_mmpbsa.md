@@ -10,10 +10,13 @@ mpirun -np N MMPBSA.py.MPI -O -i mmpbsa_per_residue.in -o RESULTS_MMPBSA_PER_RES
 mpirun -np N MMPBSA.py.MPI -O -i mmpbsa_pairwise.in    -o RESULTS_MMPBSA_PAIRWISE.dat    -do DECOMP_MMPBSA_PAIRWISE.dat ...
 ```
 
-`N` is `MDFLOW_MPI_NP`, capped at the frame count. If `MMPBSA.py.MPI` or
-`mpirun` is unavailable (e.g., conda-forge AmberTools, which builds without
-MPI), serial `MMPBSA.py` runs instead. Each pass writes its own results and
+`N` is `MDFLOW_MPI_NP`, capped at the frame count. If `MMPBSA.py.MPI`,
+`mpirun` or a matching `mpi4py` is missing (e.g., conda-forge AmberTools),
+serial `MMPBSA.py` runs instead. Each pass writes its own results and
 decomposition files; `RESULTS_MMPBSA.dat` is a copy of the final pass's results.
+For periodic trajectories, cpptraj first repairs bonds across box boundaries,
+images the selected frames and strips `strip_mask`. MMPBSA.py reads that
+temporary file, which is deleted at the end.
 
 ## verify the execution environment
 
@@ -51,7 +54,7 @@ mmpbsa:
   keep_files: 0
 ```
 
-`receptor_chains` and `ligand_chains` track source residue identities through
+`receptor_chains` and `ligand_chains` use full mmCIF chain IDs and track source residue identities through
 preparation and `strip_mask` to resolve final AMBER residue indices, so
 interleaved cofactors need not form a contiguous block. Assign any retained
 cofactors explicitly via their chain or `receptor_extra`, and inspect the

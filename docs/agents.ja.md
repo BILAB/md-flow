@@ -23,7 +23,15 @@ cp -r skills/* ~/.claude/skills/
 claude --plugin-dir /absolute/path/to/mdflow
 ```
 
-Codex では、2 つの skill を `~/.agents/skills/` にコピーするか、対応するプラグイン読み込み機能でリポジトリの `.codex-plugin/plugin.json` を取り込みます。Antigravity は `.antigravity-plugin/plugin.json` を使用し、`agy plugin validate --strict .` で検証できます。
+Codex では、2 つの skill を `~/.agents/skills/` にコピーするか、対応するプラグイン読み込み機能でリポジトリの `.codex-plugin/plugin.json` を取り込みます。
+
+Antigravity 用には、マニフェスト、skill、ライセンスを配布用ディレクトリにまとめます。リポジトリのルートで次のコマンドを実行し、配布用ディレクトリを厳格モードで検証します。
+
+```bash
+plugin_dir=$(mktemp -d)
+cp -R .antigravity-plugin skills LICENSE "$plugin_dir/"
+agy plugin validate --strict "$plugin_dir"
+```
 
 `skills/mdflow/` に含まれるファイル：
 

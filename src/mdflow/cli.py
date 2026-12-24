@@ -231,7 +231,7 @@ def report(analysis_path: str, output_path: str, snapshots: Optional[str]) -> No
 @_config_opt
 @_workdir_opt
 @click.option("--site", "site_override", default=None,
-              help="Override hpc.site. Short name (local/pbs/torque/slurm/uge) or path to a profile YAML.")
+              help="Override hpc.site_file or hpc.site with a bundled name or a profile YAML file.")
 @click.option("--jobname", default="mdflow")
 @click.option("--from", "from_stage", default=None,
               type=click.Choice(pipeline.STAGES))
@@ -246,10 +246,10 @@ def submit(config_path: str, workdir: Optional[str], site_override: Optional[str
     """Render one job script per replica for the chosen site and submit them.
     The replica jobs share a_top; the first to start builds it."""
     cfg = _load(config_path)
-    if site_override:
-        cfg["hpc"]["site"] = site_override
-        cfg["hpc"]["site_file"] = None      # an explicit --site also wins over hpc.site_file
-    cfg = merge_site_into_hpc(cfg)
+    if site_override and cfg["hpc"].get("site_file"):
+        click.echo("Warning: --site replaces hpc.site_file. Omit --site to use hpc.site_file.",
+                   err=True)
+    cfg = merge_site_into_hpc(cfg, site_override)
     site = cfg["hpc_resolved"]
     wdir = _workdir(cfg, workdir)
     cfg_abs = Path(config_path).resolve()

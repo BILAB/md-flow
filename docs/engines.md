@@ -5,6 +5,12 @@ English | [日本語](engines.ja.md)
 pmemd is the default MD engine, and `md.engine` selects `sander` or `openmm`
 instead. [pmemd and sander](#pmemd-and-sander) describes how to get pmemd.
 
+Before a restrained sander or pmemd segment, mdflow makes molecules whole and
+places the restrained atoms together in the periodic images used for forces.
+When coordinates move, `run_record.jsonl` records the hash of the imaged restart. OpenMM
+applies the same imaging rule to restraints and their traces during the run,
+including in skewed boxes.
+
 ## pmemd and sander
 
 The MD engine can be pmemd, sander or OpenMM. pmemd is free for non-commercial
@@ -27,9 +33,9 @@ pip install nv-openmm-plugin              # optional: NVIDIA cuPotential (Linux,
 
 ## AmberTools with MPI
 
-conda-forge builds AmberTools without MPI, so MM/PBSA runs the serial
-`MMPBSA.py` by default. An AmberTools build with `MMPBSA.py.MPI` (and `mpirun`)
-earlier on `PATH`, such as a cluster install, is used instead:
+MM/PBSA runs `MMPBSA.py.MPI` if it is on `PATH` together with `mpirun` and an
+`mpi4py` built for that MPI, as in a cluster install. Otherwise, as with the
+AmberTools of conda-forge, it runs the serial `MMPBSA.py` and says why:
 
 ```bash
 source /path/to/ambertools/amber.sh   # optional: AmberTools with MMPBSA.py.MPI

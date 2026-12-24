@@ -35,12 +35,17 @@ seeds (replica, stage, and segment each get their own); otherwise pmemd draws on
 
 Before rest_pr, pre_pr, and production, the finished
 equilibration is checked from its own files: the positional-restraint mask that
-was used, the final temperature (within 15 K of `temp_final`), the solute CA RMSD
+was used, the final temperature (within 15 K of `temp_final`), the solute RMSD
 from the minimized structure (< 2 Å), the net charge, that every restraint was
 written and traced, and that at least 50 frames were saved over the NPT stages. If one criterion
 fails, the run stops; `c_eq/gate.json` lists every criterion. Change the bounds under `md.gate` (keys
 in `defaults.py`), re-check with `mdflow gate -c system.yaml`, or set
 `md.gate.enabled: false`.
+
+The RMSD fit uses the solute Cα atoms. If there are fewer than three, it uses
+the solute backbone heavy atoms, then all solute heavy atoms if needed.
+`c_eq/gate.json` records the mask. To choose the atoms, set
+`md.gate.rmsd_mask` to an Amber mask that selects at least three atoms.
 
 ## resuming
 
@@ -52,6 +57,9 @@ restraints, plus recorded topology and predecessor-restart hashes that match
 the current files. Missing provenance or a mismatch stops with a stage-specific
 rerun instruction. Stages before `--from` must be finished and pass the same
 hash check; their inputs are compared only when the stage itself is run.
+Every reused segment must have run with the selected `md.engine`. Use a new
+output directory to change engines. Restore the recorded engine to reuse the results.
+Production trajectory concatenation accepts paths that contain spaces.
 Use `mdflow run -c system.yaml --from STAGE --to STAGE --force` to redo one stage; a bare
 `--force` redoes every stage from prepare for every replica. Forced runs save
 old outputs separately and leave an incomplete marker until successful

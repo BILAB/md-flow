@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List
 
@@ -89,7 +90,8 @@ def run_production(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
 
     run_segments(d_pr, stems, inputs, parm, prev_rst, lambda: _engine(cfg), run_segment,
                           force=force, aux=aux, label="production",
-                          validate=lambda d, s: _validate_segment(d, s, parm), finalize=finalize)
+                          validate=lambda d, s: _validate_segment(d, s, parm), finalize=finalize,
+                          engine_name=cfg["md"].get("engine", "pmemd"))
     return d_pr / f"{stems[-1]}.rst7"
 
 
@@ -133,8 +135,11 @@ def _concat_segments(d_pr: Path, parm: Path, stems: List[str]) -> None:
         raise RuntimeError(f"cpptraj is required to join {len(stems)} production segments "
                            f"into f_pr/md.nc, and none is on PATH")
     from .analysis import run_cpptraj
-    commands = [f"parm {parm}", *[f"trajin {stem}.nc" for stem in stems],
-                "trajout md.nc.part netcdf"]
-    run_cpptraj("cpptraj", d_pr, commands, "concat.cpptraj")
+    with tempfile.TemporaryDirectory(prefix=".concat-", dir=d_pr) as tmp:
+        alias = Path(tmp) / "topology.parm7"
+        alias.symlink_to(parm.resolve())
+        commands = [f"parm {alias.parent.name}/{alias.name}", *[f"trajin {stem}.nc" for stem in stems],
+                    "trajout md.nc.part netcdf"]
+        run_cpptraj("cpptraj", d_pr, commands, "concat.cpptraj")
     _joined_times(d_pr, stems, d_pr / "md.nc.part")
     os.replace(d_pr / "md.nc.part", d_pr / "md.nc")

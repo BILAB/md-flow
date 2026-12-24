@@ -64,8 +64,10 @@ system.yaml schema (every field optional except the input: `input.pdb`, or
 from __future__ import annotations
 
 import copy
+import sys
 from pathlib import Path
-from typing import Any, Dict
+from types import UnionType
+from typing import Any, Dict, get_args, get_origin
 
 import yaml
 
@@ -115,46 +117,138 @@ def _default_config() -> Dict[str, Any]:
     }
 
 
-# keys the code reads that have no entry in defaults
-_EXTRA_KEYS = {
-    ("md", "equilibrate"): {"dumpfreq"},
-    ("md", "production"): {"dumpfreq"},
-    ("md", "rest_pr"): {"dumpfreq"},
-    ("md", "pre_pr"): {"dumpfreq"},
-    ("hpc",): {"extra_env", "conda_init", "gromacs_bin", "node_select",
-               "extra_pbs_directives", "mpi_np_minimize", "uge_resources"},
+# Types for keys without a scalar or a populated list as their default.
+_FIELD_TYPES = {
+    "input": {
+        "pdb": str | None, "parm7": str | None, "start": str | None,
+        "rst7": str | list[str] | None, "trajectory": str | list[str] | None,
+        "ligand_resnames": list[str] | None, "coordinates_only": bool | None,
+    },
+    "forcefield": {"custom_prep": list[str], "custom_frcmod": list[str],
+                   "extra_atom_types": list[str]},
+    "md": {
+        "seed": int | None,
+        "openmm": {"device_index": int | str | None},
+        "gate": {"rmsd_mask": str},
+        "equilibrate": {"dumpfreq": int},
+        "rest_pr": {"temp": float | None, "dumpfreq": int},
+        "pre_pr": {"temp": float | None, "dumpfreq": int},
+        "production": {"temp": float | None, "dumpfreq": int},
+    },
+    "restraints": {"distance": list[dict]},
+    "mmpbsa": {
+        "receptor_chains": list[str] | None, "ligand_chains": list[str] | None,
+        "receptor_extra": list[str], "ligand_mask": str | None, "endframe": int | None,
+    },
+    "hpc": {
+        "queue": str | None, "walltime": str | None, "modules": list[str],
+        "conda_env": str | None, "amber_sh": str | None, "pmemd_sh": str | None,
+        "site_file": str | None, "conda_init": str | None, "gromacs_bin": str | None,
+        "node_select": str | None, "mpi_np_minimize": int | None,
+        "extra_pbs_directives": list[str], "uge_resources": list[str],
+        "uge_gpu_resource": str | None, "uge_parallel_env": str | None,
+        "extra_env": dict[str, str | int | float | bool],
+    },
 }
-_RESTRAINT_KEYS = {"atoms", "r1", "r2", "r3", "r4", "k", "comment"}
+_RESTRAINT_TYPES = {
+    "atoms": list[str], "r1": float, "r2": float, "r3": float, "r4": float,
+    "k": float, "comment": str,
+}
+
+
+def _default_types(defaults: Dict) -> Dict:
+    return {key: _default_types(value) if isinstance(value, dict)
+            else list[type(value[0])] if isinstance(value, list) and value
+            else type(value) for key, value in defaults.items()}
+
+
+def _matches_type(value: Any, expected: Any) -> bool:
+    if get_origin(expected) is UnionType:
+        return any(_matches_type(value, option) for option in get_args(expected))
+    if expected is float:
+        return type(value) in (int, float)
+    return type(value) is (get_origin(expected) or expected)
+
+
+def _type_description(expected: Any) -> str:
+    origin = get_origin(expected)
+    if origin is UnionType:
+        return " or ".join(map(_type_description, get_args(expected)))
+    if origin is list:
+        return "a list"
+    if origin is dict or expected is dict:
+        return "a mapping"
+    return {bool: "true or false", int: "an integer", float: "a number",
+            str: "a string (quote it if needed)", type(None): "null"}[expected]
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    def __init__(self, stream):
+        super().__init__(stream)
+        self.checked = set()
+
+    def flatten_mapping(self, node):
+        # Check before flattening so explicit keys can still override YAML merges.
+        if node not in self.checked:
+            self.checked.add(node)
+            seen = set()
+            for key_node, _ in node.value:
+                if not isinstance(key_node, yaml.ScalarNode):
+                    raise ValueError(f"mapping keys must be scalars at {key_node.start_mark}")
+                if key_node.tag in ("tag:yaml.org,2002:merge", "tag:yaml.org,2002:value"):
+                    key = key_node.value
+                else:
+                    key = self.construct_object(key_node)
+                if key in seen:
+                    raise ValueError(f"duplicate key {key!r}. Write it once at {key_node.start_mark}")
+                seen.add(key)
+        super().flatten_mapping(node)
+
+
+def load_yaml_mapping(path: Path) -> Any:
+    with path.open(encoding="utf-8") as stream:
+        result = yaml.load(stream, Loader=_UniqueKeyLoader)
+    return {} if result is None else result
 
 
 def validate_user_config(user_cfg: Dict[str, Any], where: str = "system.yaml") -> None:
-    """Reject keys mdflow does not read. A misspelt key used to be merged in and
-    ignored, so the run silently used the default instead (e.g. `totl_steps`)."""
+    """Check the keys and types before merging the defaults."""
     import difflib
     if not isinstance(user_cfg, dict):
         raise ValueError(f"{where}: top level must be a mapping, got {type(user_cfg).__name__}")
     unknown: list = []
 
-    def walk(user: Dict, ref: Dict, path: tuple) -> None:
-        allowed = set(ref) | _EXTRA_KEYS.get(path, set())
-        for k, v in user.items():
-            here = path + (k,)
-            if k not in allowed:
-                near = difflib.get_close_matches(str(k), sorted(allowed), n=1)
-                unknown.append(".".join(map(str, here)) + (f" (did you mean '{near[0]}'?)" if near else ""))
-                continue
-            if isinstance(ref.get(k), dict):
-                if not isinstance(v, dict):
-                    raise ValueError(f"{where}: {'.'.join(map(str, here))} must be a mapping")
-                walk(v, ref[k], here)
+    def check(value: Any, expected: Any, key: str) -> None:
+        if isinstance(expected, dict):
+            if not isinstance(value, dict):
+                raise ValueError(f"{where}: {key} must be a mapping")
+            walk(value, expected, key + ".")
+            return
+        if not _matches_type(value, expected):
+            raise ValueError(f"{where}: {key} must be {_type_description(expected)}, got {value!r}")
+        if get_origin(expected) is UnionType:
+            expected = next(option for option in get_args(expected) if _matches_type(value, option))
+        if get_origin(expected) is list:
+            item_type, = get_args(expected)
+            for i, item in enumerate(value):
+                check(item, _RESTRAINT_TYPES if key == "restraints.distance" else item_type,
+                      f"{key}[{i}]")
+        elif get_origin(expected) is dict:
+            key_type, value_type = get_args(expected)
+            for name, item in value.items():
+                check(name, key_type, f"{key} key {name!r}")
+                check(item, value_type, f"{key}.{name}")
 
-    walk(user_cfg, _default_config(), ())
-    for i, r in enumerate((user_cfg.get("restraints") or {}).get("distance") or []):
-        if not isinstance(r, dict):
-            raise ValueError(f"{where}: restraints.distance[{i}] must be a mapping")
-        for k in r:
-            if k not in _RESTRAINT_KEYS:
-                unknown.append(f"restraints.distance[{i}].{k}")
+    def walk(user: Dict, ref: Dict, prefix: str) -> None:
+        for k, v in user.items():
+            here = f"{prefix}{k}"
+            if k not in ref:
+                near = difflib.get_close_matches(str(k), sorted(ref), n=1)
+                unknown.append(here + (f" (did you mean '{near[0]}'?)" if near else ""))
+                continue
+            check(v, ref[k], here)
+
+    walk(user_cfg, _deep_merge(_default_types(_default_config()), _FIELD_TYPES), "")
     if unknown:
         raise ValueError(f"{where}: unknown key(s) " + "; ".join(unknown))
 
@@ -187,12 +281,19 @@ def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> N
     """`input` names either a structure to build a system from (pdb) or a system
     built elsewhere (parm7 with rst7, or with a trajectory for MM/PBSA alone)."""
     inp = cfg["input"]
+    written = user_cfg.get("input", {})
+    if "ligand_resnames" in written:
+        print("[mdflow] Warning: input.ligand_resnames has no effect. Remove it.", file=sys.stderr)
     if not inp["parm7"]:
         if not inp["pdb"]:
             raise ValueError(f"{path}: input.pdb, or input.parm7 with input.rst7, is required")
         given = [k for k in ("rst7", "start", "trajectory", "coordinates_only") if inp[k]]
         if given:
             raise ValueError(f"{path}: input.{given[0]} is read only with input.parm7")
+        for key in ("rst7", "start", "trajectory", "coordinates_only"):
+            if key in written:
+                print(f"[mdflow] Warning: input.{key} has no effect with input.pdb. Remove it.",
+                      file=sys.stderr)
         chains = [k for k in ("receptor_chains", "ligand_chains", "receptor_extra")
                   if (user_cfg.get("mmpbsa") or {}).get(k)]
         if cfg["mmpbsa"]["ligand_mask"] and chains:
@@ -209,12 +310,13 @@ def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> N
     if start not in ENTRY_STAGES:
         raise ValueError(f"{path}: input.start must be one of {', '.join(ENTRY_STAGES)}, got {start!r}")
     only = inp["coordinates_only"]
-    if only is not None and not isinstance(only, bool):
-        raise ValueError(f"{path}: input.coordinates_only must be true or false, got {only!r}")
     if only and start not in VELOCITY_STAGES:
         raise ValueError(f"{path}: input.coordinates_only would have no effect with start: {start}, "
                          f"which never reads velocities. It applies to start: "
                          f"{', '.join(VELOCITY_STAGES[:-1])} or {VELOCITY_STAGES[-1]}")
+    if "coordinates_only" in written and start not in VELOCITY_STAGES:
+        print(f"[mdflow] Warning: input.coordinates_only has no effect with start: {start}. Remove it.",
+              file=sys.stderr)
     wanted, other = ("trajectory", "rst7") if start == "mmpbsa" else ("rst7", "trajectory")
     if not inp[wanted]:
         raise ValueError(f"{path}: input.{wanted} is required with input.parm7"
@@ -222,10 +324,13 @@ def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> N
     if inp[other]:
         raise ValueError(f"{path}: input.{other} is not read with start: {start}"
                          + ("" if start == "mmpbsa" else "; a trajectory is read only with start: mmpbsa"))
+    if other in written:
+        print(f"[mdflow] Warning: input.{other} has no effect with start: {start}. Remove it.",
+              file=sys.stderr)
     files = _as_list(inp[wanted])
     if start == "mmpbsa" and len(files) == 1 and not user_cfg.get("replicas"):
         cfg["replicas"] = 1            # one trajectory is one sample, whatever the default
-    n = int(cfg.get("replicas", 1))
+    n = cfg["replicas"]
     if isinstance(inp[wanted], (list, tuple)) and len(files) != n:
         raise ValueError(f"{path}: input.{wanted} lists {len(files)} file(s) for replicas: {n}; "
                          f"give one file, or one per replica")
@@ -264,8 +369,7 @@ def input_files(cfg: Dict[str, Any], key: str) -> list:
 def load_config(path: str | Path) -> Dict[str, Any]:
     """Load system.yaml and merge over defaults. Keeps source path in `_root`."""
     path = Path(path).resolve()
-    with open(path, "r", encoding="utf-8") as f:
-        user_cfg = yaml.safe_load(f) or {}
+    user_cfg = load_yaml_mapping(path)
     validate_user_config(user_cfg, str(path))
     cfg = _deep_merge(_default_config(), user_cfg)
     # what the user wrote, before defaults were merged in: site profiles must be
@@ -273,6 +377,8 @@ def load_config(path: str | Path) -> Dict[str, Any]:
     cfg["_user"] = copy.deepcopy(user_cfg)
     cfg["_root"] = str(path.parent)
     cfg["_config_path"] = str(path)
+    if cfg["replicas"] < 1:
+        raise ValueError(f"{path}: replicas must be a positive integer")
     _check_input(cfg, user_cfg, path)
     omm = cfg["md"]["openmm"]
     for key, value, allowed in (("md.engine", cfg["md"]["engine"], ("pmemd", "sander", "openmm")),
@@ -295,10 +401,6 @@ def load_config(path: str | Path) -> Dict[str, Any]:
                 f"{path}: forcefield.water is {ff['water']!r}, but {', '.join(unset)} still name the "
                 f"{defaults.DEFAULT_FORCEFIELD['water']} files. Set water_box, water_frcmod and ions_frcmod "
                 f"for that water model too (TIP3P: TIP3PBOX, frcmod.tip3p, frcmod.ionsjc_tip3p)")
-    decomp = cfg["mmpbsa"]["decomp"]
-    if not isinstance(decomp, list):
-        raise ValueError(f"{path}: mmpbsa.decomp must be a list of decomposition passes "
-                         f"(2 per-residue, 4 pairwise; [] for none), got {decomp!r}")
     return cfg
 
 

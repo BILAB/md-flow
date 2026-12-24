@@ -32,6 +32,7 @@ Each channel requires all its conditions in the same frame. The integrated count
 ![{{ plot.title }}]({{ assets_name|urlencode }}/{{ plot.relative }})
 
 {{ plot.caption }}
+{% if loop.first and replica_labels %}{{ table_block(replica_labels) }}{% endif %}
 {% endfor %}{% for table in tables.structure %}{{ table_block(table) }}{% endfor %}
 ### Block diagnostics
 

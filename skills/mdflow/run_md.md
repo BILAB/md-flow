@@ -171,7 +171,8 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   See "picking AMBER versions" in `docs/engines.md` for details.
 - **mpi4py in AMBER python**: AmberTools 25 ships `mpi4py`; older AMBER 24
   trees may need a one-time `<AMBERHOME>/miniconda/bin/python -m pip install
-  mpi4py` to make `MMPBSA.py.MPI` work.
+  mpi4py` to make `MMPBSA.py.MPI` work. Without it mdflow runs the serial
+  `MMPBSA.py`.
 - **seeds**: with `md.seed` unset every segment uses `ig=-1` and pmemd draws a
   seed from the clock; the seed it used is recorded in `run_record.jsonl`. Set
   `md.seed` for fixed seeds (each replica, stage and segment gets its own).
@@ -185,7 +186,9 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   any MD stage directory, and refuses to build on finished stages whose `.in` or
   `disang.rst` differ from what the current `system.yaml` renders. Every reused segment's
   latest `run_record.jsonl` entry must also match the current topology and its predecessor
-  restart hashes, including prerequisites before `--from`. Missing or changed proof
+  restart hashes, including prerequisites before `--from`. It must also match the selected
+  `md.engine`. Use a new output directory to change engines or restore the recorded engine
+  to reuse the results. Missing or changed proof
   stops with a stage-specific forced-rerun command;
   `mdflow run -c system.yaml --from STAGE --to STAGE --force` redoes that stage from its start (a bare `--force`
   redoes every stage from prepare, for every replica). Before changing outputs, forced
@@ -193,11 +196,11 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   `.recompute_incomplete.json`. An interrupted recomputation requires that stage's
   `--force` rerun; the marker clears only after native outputs and any production
   concatenation pass validation.
-- **a stage with NMR restraints saves with `iwrap=0`.** sander computes a restraint distance from
-  the raw coordinates, with no minimum image, so a restart in which the restrained molecules
-  were saved in different periodic images would pull them across the box. The eq stages,
-  rest_pr, pre_pr and a production with `restraints: true` therefore do not wrap what they
-  write; a stage without NMR restraints keeps `iwrap=1`. Image such a trajectory with
+- **Periodic images in restrained segments.** Before sander or pmemd starts,
+  mdflow makes molecules whole and moves restrained atoms into compatible periodic images.
+  When atoms move, the imaged restart is recorded in `run_record.jsonl`.
+  Dynamics with NMR restraints write unwrapped coordinates (`iwrap=0`).
+  Image such a trajectory with
   `autoimage` before you analyse it (`distance_restraints.md`).
 - **a restraint that is applied is not a window that is held.** Measure the
   geometry from the trajectory; see `distance_restraints.md`.
@@ -213,9 +216,13 @@ block, and the `TEMP(K)` further down belongs to `RMS FLUCTUATIONS`.
   different claims, so before rest_pr, pre_pr and production mdflow checks each
   replica's equilibration from its own files: the positional-restraint mask
   against the solute residue count of `a_top/complex.cif`, the end temperature
-  against `temp_final`, the solute CA RMSD against `b_min/min2.rst7`, the net
+  against `temp_final`, the solute RMSD against `b_min/min2.rst7`, the net
   charge, every configured restraint in `disang.rst` and a column for it in each
   `<segment>_dist.dat`, and the frames kept. A failure stops the run;
   `c_eq/gate.json` has every value. Bounds are under `md.gate`; `mdflow gate`
   re-checks without running anything. The gate does not tell you whether a
   restrained coordinate reached its window — measure that from the trajectory.
+  The RMSD fit uses Cα atoms, falling back to solute backbone heavy atoms and
+  then all solute heavy atoms when fewer than three atoms are selected.
+  `c_eq/gate.json` records the mask. Set `md.gate.rmsd_mask` to choose a
+  mask with at least three atoms.

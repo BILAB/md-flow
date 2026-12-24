@@ -159,7 +159,7 @@ def test_ligand_in_the_chain_of_the_protein(tmp_path: Path, monkeypatch) -> None
         if cmd[0] == "MMPBSA.py":
             (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text("GENERALIZED BORN:\n")
     monkeypatch.setattr(mmpbsa, "_run", program)
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 2)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (2, False))
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda max_ranks=None: ["MMPBSA.py"])
     mmpbsa.run_mmpbsa(cfg, tmp_path, parm, tmp_path / "md.nc", source)
     text = (tmp_path / "g_mmpbsa/mmpbsa.in").read_text()
@@ -201,7 +201,7 @@ def test_box_too_small_for_one_ion_pair_is_accepted(tmp_path: Path, monkeypatch)
     cfg = _config(tmp_path, "input: {pdb: in.pdb}\nsolvent: {ion_concentration: 0.0001}\n")
     assert topology._check_final_topology(parm, parm, cfg)["Na+"] == 0
     cfg["solvent"]["ion_concentration"] = 0.15
-    with pytest.raises(RuntimeError, match="no Na"):
+    with pytest.raises(RuntimeError, match=r"ion_concentration.*requires 2 added Na\+/Cl- pairs"):
         topology._check_final_topology(parm, parm, cfg)
 
 
@@ -316,7 +316,7 @@ def _mmpbsa_case(tmp_path: Path, monkeypatch, decomp: str, program):
     cfg = _config(tmp_path, "input: {parm7: system.parm7, trajectory: md.nc, start: mmpbsa}\n"
                             f"mmpbsa: {{ligand_mask: ':LIG', decomp: {decomp}}}\n")
     monkeypatch.setattr("mdflow.completion.trajectory_summary", lambda *a, **k: [1, 2])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 2)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (2, False))
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda max_ranks=None: ["MMPBSA.py"])
     monkeypatch.setattr(mmpbsa, "_run", program)
     pipeline.run_replicas(cfg, tmp_path)

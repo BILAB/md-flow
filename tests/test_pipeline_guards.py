@@ -69,6 +69,8 @@ def _eq_env(monkeypatch, equilibrate, ran):
         _finished(Path(cwd), stem)
     monkeypatch.setattr(equilibrate, "_run", fake_run)
     monkeypatch.setattr(equilibrate, "_engine", lambda *a: ["pmemd"])
+    monkeypatch.setattr(equilibrate.rlib, "image_amber_restraints",
+                        lambda parm, start, text, directory, stem, ref=None: (start, ref))
     monkeypatch.setattr(equilibrate.pdblib, "solute_residue_count", lambda p: 10)
     monkeypatch.setattr(equilibrate.pdblib, "check_solute_prefix", lambda *a: None)   # no real parm7
     monkeypatch.setattr(equilibrate.subprocess, "run", lambda *a, **k: None)
@@ -261,7 +263,7 @@ def test_mmpbsa_mpi_invocation_caps_at_frames(monkeypatch) -> None:
     if rank > frame count. _mpi_invocation must cap accordingly."""
     from mdflow import mmpbsa
     from mdflow.mmpbsa import _mpi_invocation
-    monkeypatch.setattr(mmpbsa.shutil, "which", lambda b: f"/x/{b}")
+    monkeypatch.setattr(mmpbsa, "_mpi_problem", lambda: None)
 
     os.environ["MDFLOW_MPI_NP"] = "16"
     try:
@@ -276,12 +278,33 @@ def test_mmpbsa_mpi_invocation_caps_at_frames(monkeypatch) -> None:
         assert int(cmd_uncapped[idx + 1]) == 16
     finally:
         os.environ.pop("MDFLOW_MPI_NP", None)
-    # conda-forge AmberTools has no MPI build: the serial MMPBSA.py runs instead
+    # without a working MPI version the serial MMPBSA.py runs instead
+    monkeypatch.undo()
     monkeypatch.setattr(mmpbsa.shutil, "which", lambda b: "/x/MMPBSA.py" if b == "MMPBSA.py" else None)
     assert _mpi_invocation(max_ranks=5) == ["MMPBSA.py"]
     monkeypatch.setattr(mmpbsa.shutil, "which", lambda b: None)
     with pytest.raises(RuntimeError, match="MMPBSA.py"):
         _mpi_invocation()
+
+
+@pytest.mark.parametrize("has_mpi4py", [True, False])
+def test_mmpbsa_mpi_version_needs_mpi4py(tmp_path: Path, monkeypatch, capsys, has_mpi4py: bool) -> None:
+    """The AmberTools of conda-forge has MMPBSA.py.MPI but not mpi4py."""
+    from mdflow.mmpbsa import _mpi_invocation
+
+    (tmp_path / "python").write_text("#!/bin/sh\n" + ("echo ranks 2\n" if has_mpi4py else "exit 1\n"))
+    (tmp_path / "MMPBSA.py.MPI").write_text(f"#!{tmp_path}/python\n")
+    (tmp_path / "MMPBSA.py").write_text("#!/bin/sh\n")
+    (tmp_path / "mpirun").write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
+    for tool in tmp_path.iterdir():
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin:/usr/bin")
+    monkeypatch.setenv("MDFLOW_MPI_NP", "4")
+    if has_mpi4py:
+        assert _mpi_invocation() == ["mpirun", "-np", "4", "MMPBSA.py.MPI"]
+    else:
+        assert _mpi_invocation() == ["MMPBSA.py"]
+        assert "mpi4py is missing" in capsys.readouterr().err
 
 
 def test_cli_init_writes_runnable_skeleton(tmp_path: Path) -> None:
@@ -448,20 +471,22 @@ def test_run_tleap_fails_on_leap_errors(tmp_path: Path, monkeypatch) -> None:
     topology._run_tleap("leap2.in", tmp_path)
 
 
-def _fake_top(charges, resnames, box=(50.0, 50.0, 50.0)):
+def _fake_top(charges, resnames, box=(25.0, 25.0, 25.0)):
     import types
     atoms = [types.SimpleNamespace(charge=q, mass=18.0) for q in charges]
-    residues = [types.SimpleNamespace(name=n) for n in resnames]
+    residues = [types.SimpleNamespace(name=n, atoms=[None]) for n in resnames]
     return types.SimpleNamespace(atoms=atoms, residues=residues, box=list(box) + [90, 90, 90])
 
 
 def test_final_topology_check(tmp_path: Path, monkeypatch) -> None:
     import sys, types
+    from parmed import unit
     from mdflow import config, topology
     cfg = config._default_config()
     parm = tmp_path / "final.parm7"
     parm.write_text("x")
     fake = types.ModuleType("parmed")
+    fake.unit = unit
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setitem(sys.modules, "parmed", fake)
 
@@ -471,7 +496,7 @@ def test_final_topology_check(tmp_path: Path, monkeypatch) -> None:
     with pytest.raises(RuntimeError, match="not neutral"):
         topology._check_final_topology(parm, parm, cfg)
     fake.load_file = lambda *a: _fake_top([0.0], ["ALA", "WAT"])               # neutral, no salt
-    with pytest.raises(RuntimeError, match="no Na\\+/Cl- ions"):
+    with pytest.raises(RuntimeError, match=r"ion_concentration.*requires 1 added Na\+/Cl- pairs"):
         topology._check_final_topology(parm, parm, cfg)
     parm.write_text("")
     with pytest.raises(RuntimeError, match="missing or empty"):
@@ -480,11 +505,13 @@ def test_final_topology_check(tmp_path: Path, monkeypatch) -> None:
 
 def test_final_topology_checks_declared_disulfides(tmp_path: Path, monkeypatch) -> None:
     import sys, types
+    from parmed import unit
     from mdflow import config, topology
     cfg = config._default_config()
     parm = tmp_path / "final.parm7"
     parm.write_text("x")
     fake = types.ModuleType("parmed")
+    fake.unit = unit
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setitem(sys.modules, "parmed", fake)
 
@@ -523,6 +550,7 @@ def test_failed_prepare_leaves_no_complex_parm7(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setitem(sys.modules, "parmed", fake)
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setattr(topology, "_run_tleap", fake_tleap)
+    monkeypatch.setattr(topology, "_close_box", lambda top: None)
     monkeypatch.setattr(topology, "_gmx_exec", lambda: (_ for _ in ()).throw(RuntimeError("no gmx")))
     with pytest.raises(RuntimeError, match="no gmx"):
         topology.prepare_topology(cfg, root)
@@ -564,7 +592,7 @@ def test_site_file_relative_to_system_yaml(tmp_path: Path, monkeypatch) -> None:
 def test_submit_script_passes_workdir(tmp_path: Path) -> None:
     from mdflow.sites.runner import render_submit_script
     for sched in ("pbs", "uge", "local"):
-        txt = render_submit_script({"scheduler": sched}, tmp_path / "run dir",
+        txt = render_submit_script({"scheduler": sched, "ncpus": 1, "ngpus": 0}, tmp_path / "run dir",
                                    tmp_path / "system.yaml")
         assert f"-w '{tmp_path / 'run dir'}'" in txt, sched
 
@@ -682,6 +710,8 @@ def _fake_md_env(tmp_path: Path, monkeypatch, restraints: bool):
     for mod in (equilibrate, production):
         monkeypatch.setattr(mod, "_engine", lambda *a: ["pmemd"])
     monkeypatch.setattr(minimize, "_pmemd_mpi", lambda *a: ["pmemd"])
+    monkeypatch.setattr(minimize.rlib, "image_amber_restraints",
+                        lambda parm, start, text, directory, stem, ref=None: (start, ref))
     monkeypatch.setattr(equilibrate.pdblib, "solute_residue_count", lambda p: 2)
     monkeypatch.setattr(equilibrate.pdblib, "check_solute_prefix", lambda *a: None)   # no real parm7
     monkeypatch.setattr(minimize.subprocess, "run", lambda *a, **k: None)
@@ -842,7 +872,7 @@ def test_mmpbsa_uses_every_production_frame_by_default(tmp_path: Path, monkeypat
     monkeypatch.setattr(mmpbsa, "_run", lambda cmd, cwd: (Path(cwd) / "RESULTS_MMPBSA_PER_RESIDUE.dat")
                         .write_text("GENERALIZED BORN:\n"))
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py.MPI"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 4000)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (4000, False))
     mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
     txt = (tmp_path / "g_mmpbsa" / "mmpbsa_per_residue.in").read_text()
     assert "startframe=1, endframe=4000" in txt
@@ -896,7 +926,7 @@ def _gate_unit(tmp_path: Path, monkeypatch, *, mask=":1-2 & !@H=", t_end=300.0,
         (c_eq / f"md{i}.out").write_text(block.format(t=t_end, r=printed[max(i - 2, 0)]))
         (c_eq / f"md{i}_dist.dat").write_text("  0" + " 3.0" * trace_cols + "\n" if trace_cols else "")
     monkeypatch.setattr(gate.pdblib, "solute_residue_count", lambda p: 2)
-    monkeypatch.setattr(gate, "ca_rmsd", lambda *a: rmsd)
+    monkeypatch.setattr(gate, "ca_rmsd", lambda *a: (rmsd, ":1-2@CA"))
     monkeypatch.setattr(gate, "nc_frames", lambda paths: frames)
     fake = types.ModuleType("parmed")
     fake.load_file = lambda *a: types.SimpleNamespace(atoms=[types.SimpleNamespace(charge=charge)])
@@ -958,7 +988,7 @@ def test_mmpbsa_pb_method(tmp_path: Path, monkeypatch) -> None:
         (Path(cwd) / "RESULTS_MMPBSA_PER_RESIDUE.dat").write_text(result_text)
     monkeypatch.setattr(mmpbsa, "_run", fake_run)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py.MPI"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
     result_text = "POISSON BOLTZMANN:\n"
     out = mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
     txt = (tmp_path / "g_mmpbsa" / "mmpbsa_per_residue.in").read_text()
@@ -983,8 +1013,9 @@ def test_schedulers_and_preflight(tmp_path: Path) -> None:
                              tmp_path, cfg_p, replica=3)
     assert "#SBATCH --gres=gpu:2" in s and "#SBATCH --partition=gpu" in s and "--replica 3" in s
     assert SUBMIT_COMMAND["slurm"] == "sbatch" and SUBMIT_COMMAND["torque"] == "qsub"
-    u = render_submit_script({"scheduler": "uge", "uge_resources": ["gpu=1"]}, tmp_path, cfg_p)
-    assert "#$ -l gpu=1" in u and "gpu_1" not in u
+    u = render_submit_script({"scheduler": "uge", "ncpus": 1, "ngpus": 0,
+                              "uge_resources": ["mem_free=4G"]}, tmp_path, cfg_p)
+    assert "#$ -l mem_free=4G" in u
     with pytest.raises(ValueError, match="not supported"):
         render_submit_script({"scheduler": "lsf"}, tmp_path, cfg_p)
     for bad in ("a\nqdel all", "../x", "1run"):
@@ -1089,7 +1120,7 @@ def test_mmpbsa_rerun_rebuilds_the_stripped_topologies(tmp_path: Path, monkeypat
                 "POISSON BOLTZMANN:\n" if cfg["mmpbsa"]["method"] == "pb" else "GENERALIZED BORN:\n")
     monkeypatch.setattr(mmpbsa, "_run", fake_run)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
     mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
     cfg["mmpbsa"]["method"] = "pb"
     mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
@@ -1106,7 +1137,7 @@ def test_interrupted_mmpbsa_rerun_is_not_taken_as_finished(tmp_path: Path, monke
                         lambda *a, **k: {"receptor_mask": ":1", "ligand_mask": ":2"})
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: None)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
     passes = []
 
     def fake_run(cmd, cwd):
@@ -1141,7 +1172,7 @@ def test_mmpbsa_rerun_removes_a_decomposition_that_is_no_longer_requested(tmp_pa
                         lambda *a, **k: {"receptor_mask": ":1", "ligand_mask": ":2"})
     monkeypatch.setattr(mmpbsa, "load_topology", lambda path: None)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py"])
-    monkeypatch.setattr(mmpbsa, "trajectory_frames", lambda traj: 10)
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
 
     def fake_run(cmd, cwd):
         if cmd[0] == "ante-MMPBSA.py":

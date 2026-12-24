@@ -6,13 +6,13 @@
 
 **mdflow** は、酵素–基質複合体の **AMBER 力場による分子動力学（MD）** を、1 つの構造と 1 つの `system.yaml` から実行します。続けて、**MM/PBSA** による結合エネルギーの計算、トラジェクトリの解析、元フレームのスナップショットの採取、再現可能な報告書の作成までを行います。MD は pmemd、sander、OpenMM のいずれかで実行し、NVIDIA cuPotential による高速化も可能です。Python パッケージ、CLI、agent skill の名前は、いずれも `mdflow` です。
 
-MD の全行程が手元の環境で動くことを、**1 つのコマンド**で確認できます。
+同梱の 1UBQ の例は `conda-env.yml` で導入する CPU 版 sander を使います。次のコマンドで本計算までの動作を確認できます。
 
 ```bash
 cd examples/1ubq_protein && mdflow run -c system.yaml --to production
 ```
 
-自分の複合体では、次のように実行します。
+自分の系で本計算を行う場合は、推奨エンジンの pmemd を使います。
 
 ```bash
 mdflow init mysys                 # writes mysys/system.yaml

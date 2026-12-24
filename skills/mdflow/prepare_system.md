@@ -4,20 +4,23 @@
 
 `mdflow prepare -c system.yaml` runs:
 
-1. CIF → PDB (gemmi)
-2. snapshot original solute layout (`complex_orig.pdb`) for TER reinjection
+1. Convert mmCIF to PDB with temporary chain IDs and residue numbers for LEaP.
+2. Save the solute layout for TER reinsertion.
 3. `tleap` solvate → `solvated.parm7 / .rst7`
-4. `parmed` round-trip → `solvated.gro / .top` (so gmx can ionize)
+4. shrink the box to the atoms, remove the water that then overlaps across the
+   faces, and write `solvated.gro / .top` with `parmed` (so gmx can ionize)
 5. `gmx grompp + genion` to add Na⁺/Cl⁻ (or the monovalent ions set as
    `ion_pos` and `ion_neg`) at the requested concentration
 6. `gmx editconf` writes the rebalanced PDB
 7. column-aware ion / water rename (NA→Na+, CL→Cl-, SOL→WAT)
 8. TER reinjection from source chain breaks and polymer-sequence metadata;
    author-number gaps alone do not define a peptide break
-9. second `tleap` (no solvate, just rebuild box) → `final.*`, checked (tleap
-   errors, neutrality, ions) and then renamed to `complex.parm7 / .rst7 / .pdb`
+9. Rebuild the AMBER files with the GROMACS box and coordinates. Verify the box
+   in both the topology and the restart, neutrality, and the number of salt pairs.
 
 Outputs land under `<workdir>/a_top/`.
+For mmCIF, `residue_map.json` records the original solute chain IDs, residue
+numbers and insertion codes with their LEaP and topology indices.
 
 ## minimum config
 
@@ -153,7 +156,7 @@ The checks stop on:
 | `input.start` | coordinates | stages that run after `prepare` |
 |---|---|---|
 | `minimize` (default) | the system as built | all |
-| `equilibrate` | a minimized structure | equilibration onward. The gate measures the solute CA RMSD from these coordinates instead of `b_min/min2.rst7` |
+| `equilibrate` | a minimized structure | equilibration onward. The gate measures solute RMSD from these coordinates instead of `b_min/min2.rst7` |
 | `rest_pr`, `pre_pr`, `production` | the restart of an equilibrated run, with or without velocities | that stage onward. The gate is skipped, and `mdflow gate` stops because there is no equilibration to check |
 | `mmpbsa` | `input.trajectory` (NetCDF; one file, or one per replica) in place of `input.rst7` | MM/PBSA on that trajectory |
 
@@ -171,8 +174,9 @@ segment with `irest=0, ntx=1` and velocities drawn for each replica at the
 temperature of the stage. `a_top/prepare_summary.json` records the choice at
 `prepare` as `new_velocities`; `irest` in the input file of the first segment
 shows what the run used. A single restart that holds velocities would start every
-replica from the same coordinates and velocities, so with two or more replicas
-give a list, set `input.coordinates_only: true` or set `replicas: 1`.
+replica from the same state. To continue two or more replicas, give restarts
+that differ in coordinates, velocities or box. A continuation retains the
+restart time. With new velocities, the time starts at 0 ps.
 `input.coordinates_only: true` with any other `start` is an error.
 
 ## known footguns
