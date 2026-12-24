@@ -100,9 +100,14 @@ def run_equilibrate(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
         dumpfreq=eq.get("dumpfreq", eq["ntwx"]),
     )
 
+    def stage(n):
+        """Settings of a stage of n steps; each one writes at least once."""
+        return {**common, "nstlim": n,
+                **{key: min(common[key], n) for key in ("ntpr", "ntwx", "ntwr", "dumpfreq")}}
+
     # md1 = NVT heat, md2..mdN = NPT
     inputs = [render.render("eq_nvt.in.j2", {
-        **common, "nstlim": eq["nvt_steps"],
+        **stage(eq["nvt_steps"]),
         "temp_init": eq["temp_init"], "temp_final": eq["temp_final"],
         "restraint_wt": weights[0], "dumpave": "md1_dist.dat",
         "ig": segment_seed(cfg, replica, "equilibrate", 1),
@@ -110,7 +115,7 @@ def run_equilibrate(cfg: Dict, workdir: Path, parm: Path, prev_rst: Path,
     })]
     for i, (n, w) in enumerate(zip(npt_steps, weights[1:]), start=2):
         inputs.append(render.render("eq_npt.in.j2", {
-            **common, "nstlim": n, "temp": eq["temp_final"], "restraint_wt": w,
+            **stage(n), "temp": eq["temp_final"], "restraint_wt": w,
             "dumpave": f"md{i}_dist.dat", "comment": f"Equilibrate NPT stage {i}",
             "ig": segment_seed(cfg, replica, "equilibrate", i),
         }))

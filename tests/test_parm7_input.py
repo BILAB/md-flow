@@ -195,7 +195,7 @@ def test_default_start_runs_every_stage_from_the_given_coordinates(tmp_path: Pat
                         gates.append(reference) or {"passed": True, "criteria": {}})
     out = pipeline.run_replicas(cfg, tmp_path, to_stage="production", replica=1)["rep01"]
     assert [(d, stem, start) for _, d, stem, start in ran if stem in ("min1", "md1", "md")][:3] == [
-        ("b_min", "min1", "complex.rst7"), ("c_eq", "md1", "min2.rst7"), ("d_rest_pr", "md", "md8.rst7")]
+        ("b_min", "min1", "complex.rst7"), ("c_eq", "md1", "min2.rst7"), ("d_rest_pr", "md", "md9.rst7")]
     assert out["gate"] == "ACCEPT" and gates == [None]          # drift against b_min/min2.rst7
     # the restraint mask covers the three residues that are not water or salt ions
     assert "restraintmask=':1-3 & !@H='" in (tmp_path / "rep01" / "c_eq" / "md1.in").read_text()

@@ -36,7 +36,7 @@ topology prep but a different MD engine downstream:
 
 ```bash
 mdflow run -c system.yaml --to prepare     # a_top/complex.parm7 + complex.rst7 only
-mdflow run -c system.yaml --to equilibrate # also repNN/c_eq/md8.rst7 (last eq stage)
+mdflow run -c system.yaml --to equilibrate # also repNN/c_eq/md9.rst7 (last eq stage)
 ```
 
 Both are plain AMBER files that any tool reading `parm7`/`rst7` takes as is.
@@ -54,10 +54,8 @@ combination and protocol used for scientific conclusions.
 
 What can still stop or mislead a run, and what to do about it.
 
-- **The gate follows the output cadence.** The restraint-trace check needs every eq stage to
-  run at least `ntwx` steps (the first trace row is written at step `ntwx`), and the 50-frame
-  check fails for `ntwx` above about 7000 with the default ladder (5000 saves 80 frames). Short test runs set
-  `md.gate.enabled: false`.
+- **The gate follows the output cadence.** The 50-frame check fails for `ntwx` above about 7000
+  with the default ladder (5000 saves 80 frames). Short test runs set `md.gate.enabled: false`.
 - **The gate is judged again on every resume,** from `c_eq/md*.nc` and cpptraj; a run whose eq
   trajectories were deleted stops there (disable the gate for that resume). The end
   temperature is one sample, so a system of a few thousand atoms may fail it by chance; the

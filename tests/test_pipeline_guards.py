@@ -29,20 +29,20 @@ def test_eq_done_requires_every_stage_finished(tmp_path: Path) -> None:
     (eq_dir / "md2.rst7").write_text("PARTIAL")        # running, no timing block yet
     assert _eq_done(eq_dir) is None                   # default recipe has 8 stages
 
-    for i in range(2, 9):
+    for i in range(2, 10):
         _finished(eq_dir, f"md{i}")
-    assert _eq_done(eq_dir).name == "md8.rst7"
+    assert _eq_done(eq_dir).name == "md9.rst7"
 
-    (eq_dir / "md8.out").write_text("cut off before the timing block\n")
+    (eq_dir / "md9.out").write_text("cut off before the timing block\n")
     assert _eq_done(eq_dir) is None
-    (eq_dir / "md8.out").write_text("|  Master Total wall time:   669 seconds\n")   # MPI build
-    assert _eq_done(eq_dir).name == "md8.rst7"
-    (eq_dir / "md8.out").write_text("| Total time    5.17 (100.0% of ALL  )\n")      # sander, cut off
+    (eq_dir / "md9.out").write_text("|  Master Total wall time:   669 seconds\n")   # MPI build
+    assert _eq_done(eq_dir).name == "md9.rst7"
+    (eq_dir / "md9.out").write_text("| Total time    5.17 (100.0% of ALL  )\n")      # sander, cut off
     assert _eq_done(eq_dir) is None
-    (eq_dir / "md8.out").write_text("| Total time    5.17 (100.0% of ALL  )\n"
+    (eq_dir / "md9.out").write_text("| Total time    5.17 (100.0% of ALL  )\n"
                                     "|           Run   done at 21:35:17.888  on 10/10/2026\n")  # sander
-    assert _eq_done(eq_dir).name == "md8.rst7"
-    (eq_dir / "md8.rst7").write_text("")              # killed while writing
+    assert _eq_done(eq_dir).name == "md9.rst7"
+    (eq_dir / "md9.rst7").write_text("")              # killed while writing
     assert _eq_done(eq_dir) is None
 
 
@@ -84,18 +84,18 @@ def test_equilibrate_resumes_at_first_unfinished_stage(tmp_path: Path, monkeypat
     args = (cfg, workdir, tmp_path / "x.parm7", tmp_path / "min2.rst7", tmp_path / "c.cif")
     equilibrate.run_equilibrate(*args)
     c_eq = workdir / "c_eq"
-    for i in range(4, 9):                              # killed during md4
+    for i in range(4, 10):                              # killed during md4
         (c_eq / f"md{i}.out").unlink()
     (c_eq / "md4.rst7").write_text("PARTIAL")
     ran.clear()
     last = equilibrate.run_equilibrate(*args)
-    assert [r[0] for r in ran] == [f"md{i}" for i in range(4, 9)]
+    assert [r[0] for r in ran] == [f"md{i}" for i in range(4, 10)]
     assert ran[0][1] == "md3.rst7"                    # md4 restarts from finished md3
-    assert last.name == "md8.rst7"
+    assert last.name == "md9.rst7"
 
     ran.clear()
     equilibrate.run_equilibrate(*args, force=True)
-    assert [r[0] for r in ran][0] == "md1" and len(ran) == 8
+    assert [r[0] for r in ran][0] == "md1" and len(ran) == 9
 
 
 def test_finished_stages_from_other_inputs_are_not_reused(tmp_path: Path, monkeypatch) -> None:
@@ -114,7 +114,7 @@ def test_finished_stages_from_other_inputs_are_not_reused(tmp_path: Path, monkey
     with pytest.raises(RuntimeError, match="`mdflow run -c system.yaml --from equilibrate --to equilibrate --force`"):
         equilibrate.run_equilibrate(cfg, *args)
     equilibrate.run_equilibrate(cfg, *args, force=True)
-    assert len(ran) == 8
+    assert len(ran) == 9
 
 
 def test_eq_done_missing_dir(tmp_path: Path) -> None:
@@ -740,7 +740,7 @@ def test_default_procedure_chains_rest_pr_and_pre_pr(tmp_path: Path, monkeypatch
     firsts = {}
     for d, stem, start in ran:
         firsts.setdefault(d, (stem, start))
-    assert firsts["d_rest_pr"] == ("md1", "md8.rst7")          # from the end of c_eq
+    assert firsts["d_rest_pr"] == ("md1", "md9.rst7")          # from the end of c_eq
     assert firsts["e_pre_pr"] == ("md1", "md2.rst7")           # from the end of rest_pr
     assert firsts["f_pr"] == ("md", "md2.rst7")                # from the last rung
     pre = tmp_path / "e_pre_pr"
@@ -758,7 +758,7 @@ def test_no_restraints_skips_rest_pr_and_pre_pr(tmp_path: Path, monkeypatch) -> 
     cfg, ran = _fake_md_env(tmp_path, monkeypatch, restraints=False)
     out = pipeline.run_pipeline(cfg, tmp_path, from_stage="minimize", to_stage="production")
     assert out["rest_pr"].startswith("skipped") and out["pre_pr"].startswith("skipped")
-    assert [r for r in ran if r[0] == "f_pr"][0][2] == "md8.rst7"
+    assert [r for r in ran if r[0] == "f_pr"][0][2] == "md9.rst7"
     assert pipeline.status(tmp_path, cfg)["rest_pr"].startswith("skipped")
 
 
@@ -821,15 +821,15 @@ def test_replicas_share_a_top_and_run_in_their_own_dirs(tmp_path: Path, monkeypa
     out = pipeline.run_replicas(cfg, tmp_path, from_stage="prepare", to_stage="equilibrate")
     assert set(out) == {"prepare", "rep01", "rep02"}
     assert {d for d, _, _ in ran} == {"b_min", "c_eq"}
-    assert (tmp_path / "rep01" / "c_eq" / "md8.out").is_file()
-    assert (tmp_path / "rep02" / "c_eq" / "md8.out").is_file()
+    assert (tmp_path / "rep01" / "c_eq" / "md9.out").is_file()
+    assert (tmp_path / "rep02" / "c_eq" / "md9.out").is_file()
     assert not (tmp_path / ".prepare.lock").exists() and not (tmp_path / "a_top" / ".prepare.lock").exists()
     st = pipeline.status_replicas(tmp_path, cfg)
     assert st["rep02"]["equilibrate"] is True and st["rep02"]["production"] is False
     ran.clear()
     pipeline.run_replicas(cfg, tmp_path, from_stage="minimize", to_stage="equilibrate", replica=2,
                           force=True)
-    assert len(ran) == 10 and all(True for _ in ran)          # 2 min + 8 eq, replica 2 only
+    assert len(ran) == 11 and all(True for _ in ran)          # 2 min + 9 eq, replica 2 only
     with pytest.raises(ValueError, match="outside 1..2"):
         pipeline.run_replicas(cfg, tmp_path, from_stage="minimize", to_stage="minimize", replica=3)
 
@@ -893,8 +893,8 @@ def test_stage_not_reused_after_previous_stage_was_redone(tmp_path: Path, monkey
     cfg, ran = _fake_md_env(tmp_path, monkeypatch, restraints=True)
     pipeline.run_pipeline(cfg, tmp_path, from_stage="minimize", to_stage="rest_pr")
     pipeline.run_pipeline(cfg, tmp_path, from_stage="equilibrate", to_stage="equilibrate", force=True)
-    (tmp_path / "c_eq" / "md8.rst7").write_text("NEW COORDINATES")
-    with pytest.raises(RuntimeError, match="starting-coordinate hash.*md8.rst7.*--from rest_pr --to rest_pr --force"):
+    (tmp_path / "c_eq" / "md9.rst7").write_text("NEW COORDINATES")
+    with pytest.raises(RuntimeError, match="starting-coordinate hash.*md9.rst7.*--from rest_pr --to rest_pr --force"):
         pipeline.run_pipeline(cfg, tmp_path, from_stage="rest_pr", to_stage="rest_pr")
     pipeline.run_pipeline(cfg, tmp_path, from_stage="rest_pr", to_stage="rest_pr", force=True)
 
@@ -902,7 +902,7 @@ def test_stage_not_reused_after_previous_stage_was_redone(tmp_path: Path, monkey
 def _gate_unit(tmp_path: Path, monkeypatch, *, mask=":1-2 & !@H=", t_end=300.0,
                printed_density=1.02, trace_cols=2, frames=100, rmsd=0.5, charge=0.0):
     """A finished-looking c_eq with controllable defects; cpptraj/NetCDF/parmed faked.
-    `printed_density`: the density printed in every md*.out (a number, or a list for md2..md8);
+    `printed_density`: the density printed in every md*.out (a number, or a list for md2..md9);
     the gate does not judge it."""
     import sys, types
     from mdflow import config, gate
@@ -921,8 +921,8 @@ def _gate_unit(tmp_path: Path, monkeypatch, *, mask=":1-2 & !@H=", t_end=300.0,
              " NSTEP =      500   TIME(PS) =       1.000  TEMP(K) =   {t:.2f}  PRESS =     0.0\n"
              "                                                    Density    =         {r:.4f}\n"
              "      R M S  F L U C T U A T I O N S\n")
-    printed = printed_density if isinstance(printed_density, list) else [printed_density] * 7
-    for i in range(1, 9):
+    printed = printed_density if isinstance(printed_density, list) else [printed_density] * 8
+    for i in range(1, 10):
         (c_eq / f"md{i}.out").write_text(block.format(t=t_end, r=printed[max(i - 2, 0)]))
         (c_eq / f"md{i}_dist.dat").write_text("  0" + " 3.0" * trace_cols + "\n" if trace_cols else "")
     monkeypatch.setattr(gate.pdblib, "solute_residue_count", lambda p: 2)
@@ -1324,7 +1324,7 @@ def test_gate_does_not_judge_the_density(tmp_path: Path, monkeypatch) -> None:
     a run that an earlier gate stopped on it), and a printed density is one sample at the default
     ntpr. Every other criterion is still measured."""
     from mdflow import gate
-    shown = [0.8992, 0.9492, 1.0181, 1.0348, 1.0409, 1.0447, 1.0462]
+    shown = [0.8992, 0.9310, 0.9492, 1.0181, 1.0348, 1.0409, 1.0447, 1.0462]
     cfg, a_top = _gate_unit(tmp_path, monkeypatch, printed_density=shown)
     rep = gate.run_gate(cfg, tmp_path, a_top)
     assert rep["passed"], rep["criteria"]
@@ -1370,7 +1370,7 @@ def test_run_log_follows_every_stage_and_segment(tmp_path: Path, monkeypatch) ->
     done = [e["stage"] for e in ev if e["event"] == "stage_done"]
     assert started == done == ["minimize", "equilibrate", "rest_pr", "pre_pr", "production"]
     eq = [(e["event"], e["segment"]) for e in ev if e.get("stage") == "equilibrate" and "segment" in e]
-    assert eq[:2] == [("segment_start", "md1"), ("segment_done", "md1")] and len(eq) == 16
+    assert eq[:2] == [("segment_start", "md1"), ("segment_done", "md1")] and len(eq) == 18
     order = [(e["event"], e.get("segment")) for e in ev if e.get("stage") == "equilibrate"]
     assert order[0] == ("stage_start", None) and order[-1] == ("stage_done", None)   # segments in between
     st = json.loads((tmp_path / "status.json").read_text())
@@ -1473,7 +1473,7 @@ def test_stages_with_nmr_restraints_do_not_wrap_what_they_save(tmp_path: Path, m
 
     def iwrap(d: str, stem: str) -> str:
         return re.search(r"iwrap=(\d)", (tmp_path / d / f"{stem}.in").read_text()).group(1)
-    assert [iwrap("c_eq", s) for s in ("md1", "md2", "md8")] == ["0", "0", "0"]
+    assert [iwrap("c_eq", s) for s in ("md1", "md2", "md9")] == ["0", "0", "0"]
     assert iwrap("d_rest_pr", "md1") == "0" and iwrap("e_pre_pr", "md1") == "0"
     assert iwrap("f_pr", "md") == "1"                      # production is unrestrained by default
     d = tmp_path / "again"

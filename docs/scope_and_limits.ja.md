@@ -17,7 +17,7 @@
 
 ```bash
 mdflow run -c system.yaml --to prepare     # a_top/complex.parm7 + complex.rst7 only
-mdflow run -c system.yaml --to equilibrate # also repNN/c_eq/md8.rst7 (last eq stage)
+mdflow run -c system.yaml --to equilibrate # also repNN/c_eq/md9.rst7 (last eq stage)
 ```
 
 いずれも標準的な AMBER ファイルであるため、`parm7`/`rst7` に対応したツールであればそのまま利用できます。
@@ -30,7 +30,7 @@ mdflow run -c system.yaml --to equilibrate # also repNN/c_eq/md8.rst7 (last eq s
 
 実行の停止や意図しない挙動につながりうる点と、その対処法です。
 
-- **gate の合否は出力間隔に左右されます。** 拘束記録の検査では、平衡化の各ステージを少なくとも `ntwx` ステップ実行する必要があります（最初の記録はステップ `ntwx` で出力されます）。また、デフォルトのステージ構成では `ntwx` が約 7000 を超えると 50 フレームの検査に通りません（5000 なら 80 フレーム保存されます）。短いテストでは `md.gate.enabled: false` を設定してください。
+- **gate の合否は出力間隔に左右されます。** デフォルトのステージ構成では `ntwx` が約 7000 を超えると 50 フレームの検査に通りません（5000 なら 80 フレーム保存されます）。短いテストでは `md.gate.enabled: false` を設定してください。
 - **gate の判定は再開のたびに再実行されます。** 判定には `c_eq/md*.nc` と cpptraj を使うため、平衡化のトラジェクトリを削除していると再開時にここで停止します（この場合は gate を無効にして再開してください）。最終温度は 1 点のみの値であるため、数千原子の系では偶然不合格になることがあります。溶質の RMSD（上限 2 Å）は、平衡化の最終構造と最小化後の構造を比較した値です。
 - **拘束の `comment` を変えただけでも** `disang.rst` が変化するため、完了済みのステージで再開が拒否されます。
 - **ジスルフィド結合は入力で宣言されている場合にのみ作成されます**（PDB の `SSBOND`、または mmCIF の `struct_conn` 内の `disulf`）。`prepare` は対象の Cys を `CYX` に改名し、対ごとに tleap の `bond` を記述します。最終的なトポロジーで S–S 結合の数が対の数と一致しない場合や、2.5 Å を超える S–S 結合がある場合は停止します。ジスルフィド結合が宣言されていない 2 つの Cys は、遊離 Cys のままになります。それ以外の残基間結合（PDB の `LINK`、mmCIF の `covale`、残基間の `CONECT`）は拒否されます。これらを含む入力には、別途作成して結合を検証した AMBER トポロジーを使用し、`input.parm7` で指定してください。金属の `LINK` は明示的に解決する必要があります。mmCIF の金属配位の注記は共有結合としては扱われません。

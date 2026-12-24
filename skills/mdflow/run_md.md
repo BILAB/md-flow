@@ -5,7 +5,7 @@
 | stage | dir | engine | default length | output |
 | --- | --- | --- | --- | --- |
 | minimize | `b_min` | `pmemd.MPI` (CPU) | 500 + 500 cycles | `min2.rst7`, `min_summary.json` |
-| equilibrate | `c_eq` | `pmemd.cuda_SPFP` | ~1 ns | `md1..md8.{rst7,nc}` |
+| equilibrate | `c_eq` | `pmemd.cuda_SPFP` | ~1 ns | `md1..md9.{rst7,nc}` |
 | rest_pr | `d_rest_pr` | `pmemd.cuda_SPFP` | 50 ns, 10 segments | `md1..md10.{rst7,nc}` |
 | pre_pr | `e_pre_pr` | `pmemd.cuda_SPFP` | 7 rungs x 715000 steps | `md1..md7.{rst7,nc}` |
 | production | `f_pr` | `pmemd.cuda_SPFP` | 200 ns, 20 segments | `md.nc` (joined), `md20.rst7` |
@@ -40,19 +40,22 @@ md:
 
 ## equilibrate (c_eq)
 
-Default recipe: 1 NVT heat-up + 7 NPT stages with descending restraint
-weights; the barostat settings are the same in every NPT stage.
+Default recipe: 1 NVT heat-up + 8 NPT stages with descending restraint
+weights; the barostat settings are the same in every NPT stage. The first NPT
+stage is short because the box changes fastest there: pmemd on a GPU can stop
+if a box edge shrinks by more than 4.5 % in one run, and a new run starts afresh.
 
 | stage | ensemble | length | k_restraint (kcal/mol/Å²) |
 | --- | --- | --- | --- |
 | md1 | NVT, T 100→300 K | 200 ps | 10.0 |
-| md2 | NPT | 200 ps | 10.0 |
-| md3 | NPT | 100 ps | 5.0 |
-| md4 | NPT | 100 ps | 2.0 |
-| md5 | NPT | 100 ps | 1.0 |
-| md6 | NPT | 100 ps | 0.5 |
-| md7 | NPT | 100 ps | 0.2 |
-| md8 | NPT | 100 ps | 0.1 |
+| md2 | NPT | 10 ps | 10.0 |
+| md3 | NPT | 190 ps | 10.0 |
+| md4 | NPT | 100 ps | 5.0 |
+| md5 | NPT | 100 ps | 2.0 |
+| md6 | NPT | 100 ps | 1.0 |
+| md7 | NPT | 100 ps | 0.5 |
+| md8 | NPT | 100 ps | 0.2 |
+| md9 | NPT | 100 ps | 0.1 |
 
 Override (lengths must equal `len(restraint_weights) - 1`):
 
@@ -60,8 +63,8 @@ Override (lengths must equal `len(restraint_weights) - 1`):
 md:
   equilibrate:
     nvt_steps: 100000
-    npt_steps: [100000, 50000, 50000, 50000, 50000, 50000, 50000]
-    restraint_weights: [10.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1]
+    npt_steps: [5000, 95000, 50000, 50000, 50000, 50000, 50000, 50000]
+    restraint_weights: [10.0, 10.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1]
 ```
 
 `restraintmask` defaults to `:1-N & !@H=`, where N is the number of **non-solvent**
