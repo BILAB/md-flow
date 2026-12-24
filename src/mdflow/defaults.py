@@ -64,7 +64,7 @@ DEFAULT_MIN = {
 # --- equilibration / c_eq ------------------------------------------------------
 # Default recipe: NVT 200 ps + NPT 800 ps with restraint weights 10→0.1 kcal/mol/Å².
 # The box changes fastest in the first 10 ps of NPT. They are a stage of their own, because
-# pmemd on a GPU stops if the box edges shrink by more than about 4 % in one run.
+# pmemd on a GPU can stop if a box edge shrinks by more than 4.5 % in one run (cut: 10).
 # Override either lengths or weights via system.yaml; the two lists must satisfy len(weights) == 1 + len(npt_steps).
 DEFAULT_EQUIL = {
     "dt": 0.002,

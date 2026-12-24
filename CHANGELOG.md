@@ -21,8 +21,8 @@ below are relative to md-flow 0.3.0.
   gives a warning.
 - A finished segment is reused only if it ran with the `md.engine` set now.
 - **The first NPT stage of the equilibration is split into 10 ps and 190 ps.** The box
-  changes fastest in the first 10 ps, and pmemd on a GPU stops if it shrinks too much in
-  one run. The total length and the restraints are the same. To continue an
+  changes fastest in the first 10 ps, and pmemd on a GPU can stop if an edge shrinks by
+  more than 4.5 % in one run. The total length and the restraints are the same. To continue an
   equilibration that was started with md-flow, set the old lists in `system.yaml`:
   `npt_steps: [100000, 50000, 50000, 50000, 50000, 50000, 50000]` and
   `restraint_weights: [10.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1]`.
