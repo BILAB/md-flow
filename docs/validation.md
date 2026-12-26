@@ -539,9 +539,11 @@ lower linear tail and an angle parabola.
 | force-field energy (EAMBER) | −5746.7725 | −5747.0539 (PME tol 5e-4); −5747.4976 (1e-5) |
 
 Restraint energies agree to the printed precision. The force-field energy differs
-by 0.28 kcal/mol (0.005 %), within the difference expected between sander's and
-OpenMM's PME settings; the test requires 1e-3 kcal/mol for restraints and 0.05 %
-for the force-field energy.
+by 0.28 kcal/mol (0.005 %). The Coulomb constant accounts for 0.23 kcal/mol of
+this: 332.0522 kcal Å mol⁻¹ e⁻² in sander and 332.0637 in OpenMM. The remaining
+0.05 kcal/mol is less than the effect of the PME settings: tighter ones lower the
+energy of sander by 0.26 kcal/mol and that of OpenMM by 0.45 kcal/mol. The test requires 1e-3 kcal/mol for
+restraints and 0.05 % for the force-field energy.
 
 ### 2. Stage chain on 1UBQ (OpenMM, CPU platform)
 
