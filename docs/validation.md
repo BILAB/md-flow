@@ -7,6 +7,54 @@ showed. Each entry lists what was **not** checked. Add an entry for every new
 engine, platform or release candidate; do not edit old entries except to correct
 facts.
 
+## 2026-12-27 — Preparation without GROMACS, and a restrained complex through every stage
+
+**Scope.** Whether `prepare` builds the same system without GROMACS, and whether a
+complex with a distance and an angle restraint runs through every stage, from the
+minimisation to MM/PBSA.
+
+**Environment.** Code at 640b84d. conda-forge Python 3.12, AmberTools 26.0, ParmEd
+4.3.1, OpenMM 8.6.1 on the CUDA platform in mixed precision.
+
+### 1. Preparation
+
+1UBQ and trypsin with benzamidine (PDB 3PTB), OPC, 10 Å buffer, `ion_concentration: 0.15`.
+A `gmx` that always fails was put first on the PATH, and it was not called.
+
+| system | salt pairs, GROMACS | salt pairs, now | mol per litre of water, GROMACS | mol per litre of water, now |
+| --- | --- | --- | --- | --- |
+| 1UBQ | 17 | 14 | 0.184 | 0.152 |
+| trypsin + benzamidine | 26 | 20 | 0.194 | 0.149 |
+
+The charges and atom types of the solute are the same. Its coordinates differ by up
+to 0.005 Å, because the GROMACS path rounded them, and the box by up to 0.0005 Å. Every
+ion is at least 6 Å from the solute. The system with benzamidine was minimised,
+equilibrated for 1 ns and run for 100 ps on an RTX 5070 Ti; the gate passed (299.8 K,
+Cα drift 0.67 Å).
+
+### 2. Restrained complex
+
+The SET-domain methyltransferase BurB with L-methionine and S-adenosylmethionine
+(predicted complex, 54,750 atoms), GAFF2 with ABCG2 charges, on an RTX 3090. The
+restraints hold the methyl group in line for the transfer: S···CH₃ 2.8–3.6 Å and
+S···C–S 150–180°, k = 20. `rest_pr` was cut to 100 ps, each rung of `pre_pr` to 20 ps
+and the production to 200 ps.
+
+| stage | S···CH₃ (Å) | S···C–S (°) | scale of the restraints |
+| --- | --- | --- | --- |
+| `equilibrate`, last three segments | 3.41 | 159 | 1 |
+| `rest_pr` | 3.40 | 162 | 1 |
+| `pre_pr`, last rung | 3.68 | 155 | 0.01 |
+| `production` | 3.47 | 149 | none |
+
+The gate passed (298.2 K, Cα drift 0.58 Å), every stage ended normally, and MM/PBSA
+(igb 8, 20 frames) and both decompositions finished.
+
+### Not checked in this entry
+
+- The default lengths of the stages, and more than one replica.
+- These stages with pmemd.
+
 ## 2026-12-07 — pmemd against the OpenMM engine (1UBQ, 3 × 10 ns each, two GPUs)
 
 **Scope.** Whether 10 ns production runs with `md.engine: openmm` give the same
@@ -539,9 +587,11 @@ lower linear tail and an angle parabola.
 | force-field energy (EAMBER) | −5746.7725 | −5747.0539 (PME tol 5e-4); −5747.4976 (1e-5) |
 
 Restraint energies agree to the printed precision. The force-field energy differs
-by 0.28 kcal/mol (0.005 %), within the difference expected between sander's and
-OpenMM's PME settings; the test requires 1e-3 kcal/mol for restraints and 0.05 %
-for the force-field energy.
+by 0.28 kcal/mol (0.005 %). The Coulomb constant accounts for 0.23 kcal/mol of
+this: 332.0522 kcal Å mol⁻¹ e⁻² in sander and 332.0637 in OpenMM. The remaining
+0.05 kcal/mol is less than the effect of the PME settings: tighter ones lower the
+energy of sander by 0.26 kcal/mol and that of OpenMM by 0.45 kcal/mol. The test requires 1e-3 kcal/mol for
+restraints and 0.05 % for the force-field energy.
 
 ### 2. Stage chain on 1UBQ (OpenMM, CPU platform)
 
