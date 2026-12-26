@@ -20,6 +20,9 @@ hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own prof
 
 PDB の登録構造の多くのように、リガンドの鎖 ID がタンパク質と同じ場合は、鎖の代わりに `ligand_mask` を指定します。`mmpbsa: { ligand_mask: ":LIG" }` はリガンドを残基名で選択し、それ以外をすべて受容体とします。
 mmCIF 入力では、`receptor_chains` と `ligand_chains` に元の鎖 ID をそのまま指定します。
+どのキーも指定しない場合は、2 番目の鎖をリガンドとします。ほかの分子もリガンドになりうる場合、つまり同じ配列の二量体の場合と、2 番目の鎖がペプチドで、複合体に低分子も含まれる場合は停止します。
+
+次の 2 つの設定は、省略すると別の設定に従います。`mmpbsa.radii` は `mmpbsa.igb` に従い（8 は `mbondi3`、2 と 5 は `mbondi2`、1 は `mbondi`、7 は `bondi`）、`mmpbsa.saltcon` は `solvent.ion_concentration` に従います。
 
 ## OPC 以外の水モデル
 
@@ -61,6 +64,8 @@ restraints:
       k: 100.0                              # kcal/mol/rad^2  (AMBER uses k*dtheta^2, no 1/2)
       comment: Buergi-Dunitz window
 ```
+
+距離の拘束では、どの数値も省略できます。デフォルトは `r1: 0`、`r2: 0.5`、`r3: 3.2`、`k: 2` で、`r4` は 8 Å です（`r3` が 5 Å を超える場合は `r3` + 3 Å）。角度の拘束では `r2`、`r3`、`k` が必須です。数値の順序が正しくない場合や、範囲の外で力が働かない場合は停止します。
 
 いずれの形式の拘束も同じ `disang.rst` に書き込まれ、`minimize`、`equilibrate`、`rest_pr`、`pre_pr` で適用されます（`md.production.restraints: true` の場合は `production` でも適用されます）。
 

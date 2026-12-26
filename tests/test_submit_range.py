@@ -12,7 +12,7 @@ from mdflow.sites.runner import render_submit_script
 
 @pytest.mark.parametrize("first,last,tools", [
     ("prepare", "prepare", ["gmx", "tleap"]),
-    ("mmpbsa", "mmpbsa", ["ante-MMPBSA.py", "MMPBSA.py"]),
+    ("mmpbsa", "mmpbsa", ["cpptraj", "ante-MMPBSA.py", "MMPBSA.py"]),
 ])
 def test_generated_script_needs_only_requested_tools(tmp_path, first, last, tools):
     bindir = tmp_path / "bin"

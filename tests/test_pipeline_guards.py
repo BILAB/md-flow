@@ -10,6 +10,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from example_files import mmpbsa_results
 
 
 def _finished(d: Path, stem: str) -> None:
@@ -768,10 +769,11 @@ def test_mmpbsa_results_of_another_method_are_not_reused(tmp_path: Path, monkeyp
     pipeline.run_pipeline(cfg, tmp_path, from_stage="minimize", to_stage="production")
     e_mm = tmp_path / "g_mmpbsa"
     e_mm.mkdir()
-    (e_mm / "RESULTS_MMPBSA.dat").write_text("GENERALIZED BORN:\n")
+    (e_mm / "RESULTS_MMPBSA.dat").write_text(mmpbsa_results())
     for d in ("PER_RESIDUE", "PAIRWISE"):
         (e_mm / f"DECOMP_MMPBSA_{d}.dat").write_text("x")
     monkeypatch.setattr(mmpbsa, "run_mmpbsa", lambda *a, **k: {"results": "rerun"})
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
     assert pipeline.run_pipeline(cfg, tmp_path, from_stage="mmpbsa")["mmpbsa"].endswith("RESULTS_MMPBSA.dat")
     cfg["mmpbsa"]["method"] = "pb"
     with pytest.raises(RuntimeError, match="another method.*`mdflow run -c system.yaml --from mmpbsa --to mmpbsa --force`"):
@@ -870,7 +872,7 @@ def test_mmpbsa_uses_every_production_frame_by_default(tmp_path: Path, monkeypat
     (tmp_path / "x.parm7").write_text("synthetic topology")
     cfg["mmpbsa"]["decomp"] = [2]
     monkeypatch.setattr(mmpbsa, "_run", lambda cmd, cwd: (Path(cwd) / "RESULTS_MMPBSA_PER_RESIDUE.dat")
-                        .write_text("GENERALIZED BORN:\n"))
+                        .write_text(mmpbsa_results()))
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py.MPI"])
     monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (4000, False))
     mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
@@ -989,14 +991,14 @@ def test_mmpbsa_pb_method(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(mmpbsa, "_run", fake_run)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py.MPI"])
     monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
-    result_text = "POISSON BOLTZMANN:\n"
+    result_text = mmpbsa_results("pb")
     out = mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
     txt = (tmp_path / "g_mmpbsa" / "mmpbsa_per_residue.in").read_text()
     assert "&pb" in txt and "&gb" not in txt
     assert "indi=1.0, exdi=80.0, istrng=0.15" in txt and "fillratio=4.0" in txt
     assert calls[0][calls[0].index("--radii") + 1] == "mbondi"
     assert out["method"] == "pb"
-    result_text = "GENERALIZED BORN:\n"                 # PB requested, GB came out
+    result_text = mmpbsa_results()                 # PB requested, GB came out
     with pytest.raises(RuntimeError, match="POISSON BOLTZMANN"):
         mmpbsa.run_mmpbsa(cfg, tmp_path, tmp_path / "x.parm7", tmp_path / "md.nc", pdb)
 
@@ -1035,7 +1037,7 @@ def test_schedulers_and_preflight(tmp_path: Path) -> None:
     prod = render_submit_script({"scheduler": "pbs"}, tmp_path, cfg_p, stages="production")
     assert "command -v cpptraj" in prod and "command -v ambpdb" not in prod
     only_mm = render_submit_script({"scheduler": "pbs"}, tmp_path, cfg_p, stages="mmpbsa")
-    assert "command -v cpptraj" not in only_mm and "command -v ambpdb" not in only_mm
+    assert "command -v cpptraj" in only_mm and "command -v ambpdb" not in only_mm
     sd = render_submit_script({"scheduler": "pbs"}, tmp_path, cfg_p, engine="sander")
     assert "command -v sander.MPI" in sd and "pmemd" not in sd.split("export GMX")[0]
 
@@ -1117,7 +1119,7 @@ def test_mmpbsa_rerun_rebuilds_the_stripped_topologies(tmp_path: Path, monkeypat
                 (Path(cwd) / o).write_text(cmd[cmd.index("--radii") + 1])
         else:
             (Path(cwd) / "RESULTS_MMPBSA_PER_RESIDUE.dat").write_text(
-                "POISSON BOLTZMANN:\n" if cfg["mmpbsa"]["method"] == "pb" else "GENERALIZED BORN:\n")
+                mmpbsa_results(cfg["mmpbsa"]["method"]))
     monkeypatch.setattr(mmpbsa, "_run", fake_run)
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda **k: ["MMPBSA.py"])
     monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
@@ -1147,8 +1149,7 @@ def test_interrupted_mmpbsa_rerun_is_not_taken_as_finished(tmp_path: Path, monke
         passes.append(out)
         if cfg["mmpbsa"]["method"] == "pb" and "PAIRWISE" in out:
             raise RuntimeError("killed")
-        header = "POISSON BOLTZMANN" if cfg["mmpbsa"]["method"] == "pb" else "GENERALIZED BORN"
-        (Path(cwd) / out).write_text(f"{header}:\n")
+        (Path(cwd) / out).write_text(mmpbsa_results(cfg["mmpbsa"]["method"]))
         (Path(cwd) / cmd[cmd.index("-do") + 1]).write_text("x")
     monkeypatch.setattr(mmpbsa, "_run", fake_run)
     pipeline.run_pipeline(cfg, tmp_path, from_stage="mmpbsa")              # GB finishes
@@ -1178,7 +1179,7 @@ def test_mmpbsa_rerun_removes_a_decomposition_that_is_no_longer_requested(tmp_pa
         if cmd[0] == "ante-MMPBSA.py":
             return
         header = "POISSON BOLTZMANN" if cfg["mmpbsa"]["method"] == "pb" else "GENERALIZED BORN"
-        (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text(f"{header}:\n")
+        (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text(mmpbsa_results(cfg["mmpbsa"]["method"]))
         (Path(cwd) / cmd[cmd.index("-do") + 1]).write_text(header)
     monkeypatch.setattr(mmpbsa, "_run", fake_run)
     cfg["mmpbsa"]["decomp"] = [2, 4]
@@ -1263,10 +1264,11 @@ def test_mmpbsa_results_are_not_reused_after_their_inputs_change(tmp_path: Path,
     pipeline.run_pipeline(cfg, tmp_path, from_stage="minimize", to_stage="production")
     e_mm = tmp_path / "g_mmpbsa"
     e_mm.mkdir()
-    (e_mm / "RESULTS_MMPBSA.dat").write_text("GENERALIZED BORN:\n")
+    (e_mm / "RESULTS_MMPBSA.dat").write_text(mmpbsa_results())
     for d in ("PER_RESIDUE", "PAIRWISE"):
         (e_mm / f"DECOMP_MMPBSA_{d}.dat").write_text("x")
     monkeypatch.setattr(mmpbsa, "run_mmpbsa", lambda *a, **k: {"results": "rerun"})
+    monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (10, False))
     traj = pipeline._prod_traj(tmp_path / "f_pr", cfg)
     parm = tmp_path / "a_top" / "complex.parm7"
     # results without a record (written before it was kept) are reused as before

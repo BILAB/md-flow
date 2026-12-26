@@ -55,8 +55,9 @@ def ca_rmsd(parm: Path, ref: Path, rst: Path, n_solute: int, log: Path,
         return None, mask
     with tempfile.TemporaryDirectory(dir=log.parent) as tmp:
         directory = Path(tmp)
-        for name, source in (("system.parm7", parm), ("ref.rst7", ref), ("eq.rst7", rst)):
-            (directory / name).symlink_to(source.resolve())
+        (directory / "system.parm7").symlink_to(parm.resolve())
+        solute = [atom.idx for atom in top.atoms if atom.residue.idx < n_solute]
+        _write_whole(top, solute, {ref: directory / "ref.rst7", rst: directory / "eq.rst7"})
         try:
             run_cpptraj(executable, directory, ["parm system.parm7", "reference ref.rst7",
                                                 "trajin eq.rst7", f"rms Drift {mask} reference out rmsd.dat"],
@@ -67,6 +68,29 @@ def ca_rmsd(parm: Path, ref: Path, rst: Path, n_solute: int, log: Path,
         finally:
             output = (directory / "gate.log").read_text(encoding="utf-8", errors="replace")
             log.write_text(output, encoding="utf-8")
+
+
+def _write_whole(top, solute: List[int], files: Dict[Path, Path]) -> None:
+    """Copies of the structures with the molecules of the solute whole and side by side. The two may
+    hold a chain in different periodic images, which is no drift. The contacts of the first structure
+    say which molecules belong together in both."""
+    import numpy as np
+
+    from .imaging import box_vectors, complex_edges, joined
+    from .openmm_engine import write_ncrst
+    from .topology import _read_restart
+    bonds = [(b.atom1.idx, b.atom2.idx) for b in top.bonds]
+    edges = None
+    for source, target in files.items():
+        state = _read_restart(source)
+        if state.box is None or not solute:
+            target.symlink_to(source.resolve())
+            continue
+        xyz, cell = np.asarray(state.coordinates, dtype=float).reshape(-1, 3), box_vectors(state.box)
+        if edges is None:
+            edges = complex_edges(xyz, cell, bonds, solute)
+        write_ncrst(str(target), joined(xyz, cell, edges), None, list(state.box), float(state.time or 0.0),
+                    "mdflow gate")
 
 
 def nc_frames(paths: List[Path]) -> int:

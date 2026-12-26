@@ -25,6 +25,11 @@ If the ligand has the chain ID of the protein, as in most deposited structures,
 give `ligand_mask` in place of the chains: `mmpbsa: { ligand_mask: ":LIG" }`
 selects the ligand by its residue name, and everything else is the receptor.
 For mmCIF input, use the full chain IDs in `receptor_chains` and `ligand_chains`.
+Without any of these keys, the second chain is the ligand. mdflow stops if another molecule could be meant: in a dimer
+of equal chains, or if the second chain is a peptide and the complex holds a small molecule.
+
+Two settings follow others if you leave them out: `mmpbsa.radii` follows `mmpbsa.igb` (`mbondi3` for 8, `mbondi2` for 2
+and 5, `mbondi` for 1, `bondi` for 7), and `mmpbsa.saltcon` follows `solvent.ion_concentration`.
 
 ## water models other than OPC
 
@@ -80,6 +85,10 @@ restraints:
       k: 100.0                              # kcal/mol/rad^2  (AMBER uses k*dtheta^2, no 1/2)
       comment: Buergi-Dunitz window
 ```
+
+A distance may leave out any number: the defaults are `r1: 0`, `r2: 0.5`, `r3: 3.2` and `k: 2`, and `r4` is 8 Å, or
+`r3` + 3 Å if `r3` is above 5 Å. An angle needs `r2`, `r3` and `k`. mdflow stops if the numbers are not in order or leave
+no force outside the window.
 
 Both forms go into the same `disang.rst` and are applied by `minimize`,
 `equilibrate`, `rest_pr`, and `pre_pr` (and by `production` with

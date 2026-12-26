@@ -13,6 +13,13 @@ from .analysis import (AnalysisError, _integer, _json, _reference_coords, _table
 METHODS = ("uniform", "cluster", "spread", "rmsd")
 
 
+def _processing(sources: list[dict]) -> str:
+    """What was done to the frames of these trajectories, which need not all have a box."""
+    steps = {("periodic bond repair and imaging" if source["periodic"] else "no imaging (no box)")
+             if "periodic" in source else "autoimage" for source in sources}
+    return f"cpptraj: {' or '.join(sorted(steps))}, then common-reference fit"
+
+
 def cluster_representatives(points: np.ndarray, count: int, seed: int) -> list[int]:
     """Seeded Lloyd k-means; return the nearest real frame to each centroid.
 
@@ -227,9 +234,7 @@ def sample_snapshots(analysis_dir: Path, output_dir: Path, *, method: str, count
                     "reference": result["reference"], "imaging": result["imaging"],
                     "fit_mask": result["masks"]["fit"],
                     "reference_processed_sha256": result["artifact_sha256"]["reference.nc"],
-                    "coordinate_processing": ("cpptraj periodic bond repair and imaging, then common-reference fit"
-                                              if "periodic" in result["sources"][0] else
-                                              "cpptraj autoimage then common-reference fit"),
+                    "coordinate_processing": _processing([result["sources"][f["source"]] for f in chosen]),
                     "cluster_basis": {**result["pca"], "sha256": file_hash(analysis_dir / "pca.json")}
                     if method == "cluster" else None,
                     "rmsd_clustering": {"id": clustering,

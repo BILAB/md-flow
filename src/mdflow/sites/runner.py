@@ -113,9 +113,9 @@ def _preflight(site: Dict, stages: str, engine: str, to_stage: str = "mmpbsa",
         lines.append(_need(["ambpdb"], "ambpdb not on PATH (source AmberTools' amber.sh)"))
     # the gate measures c_eq again before the first later stage, also on a resume
     gated = gate and "equilibrate" not in skip and selected & {"equilibrate", "rest_pr", "pre_pr", "production"}
-    if gated or (join and "production" in selected):
-        lines.append(_need(["cpptraj"], "cpptraj not on PATH (needed by the equilibration gate "
-                                        "and the production join; source AmberTools' amber.sh)"))
+    if gated or (join and "production" in selected) or "mmpbsa" in selected:
+        lines.append(_need(["cpptraj"], "cpptraj not on PATH (needed by the equilibration gate, the "
+                                        "production join and MM/PBSA; source AmberTools' amber.sh)"))
     uses_md = bool(selected & {"minimize", "equilibrate", "rest_pr", "pre_pr", "production"})
     if not uses_md:
         pass
@@ -251,10 +251,14 @@ def render_submit_script(
             uge.append(f"#$ -q {queue}")
         if ngpus:
             gpu_resource = (site.get("uge_gpu_resource") or "").strip()
-            if not gpu_resource:
+            # a profile may request the GPUs among its other resources, e.g. `gpu=1`
+            requested = any("gpu" in r.split("=")[0].lower() and r.split("=")[1].strip() == str(ngpus)
+                            for entry in site.get("uge_resources") or [] for r in entry.split(",") if "=" in r)
+            if gpu_resource:
+                uge.append(f"#$ -l {gpu_resource}={ngpus}")
+            elif not requested:
                 raise ValueError("Set hpc.uge_gpu_resource to the UGE GPU resource name, "
                                  "or set hpc.ngpus to 0.")
-            uge.append(f"#$ -l {gpu_resource}={ngpus}")
         if ncpus > 1:
             parallel_env = (site.get("uge_parallel_env") or "").strip()
             if not parallel_env:

@@ -91,6 +91,10 @@ class Tracker:
     def end(self, stage: str, result: Any) -> None:
         event(self.rundir, "stage_done", stage, result=result)
 
+    def velocities(self, stage: str, drawn: bool) -> None:
+        """What the first stage after input.rst7 did, written by the run that did it."""
+        event(self.rundir, "velocities", stage, source="drawn" if drawn else "input.rst7")
+
     def skipped(self, stage: str, reason: str) -> None:
         event(self.rundir, "stage_skipped", stage, reason=reason)
 

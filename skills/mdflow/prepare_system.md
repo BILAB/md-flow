@@ -171,13 +171,16 @@ With `start: rest_pr`, `pre_pr` or `production`, a restart that holds
 velocities is continued from them (`irest=1, ntx=5`). A file without
 velocities, and any file under `input.coordinates_only: true`, starts the first
 segment with `irest=0, ntx=1` and velocities drawn for each replica at the
-temperature of the stage. `a_top/prepare_summary.json` records the choice at
-`prepare` as `new_velocities`; `irest` in the input file of the first segment
-shows what the run used. A single restart that holds velocities would start every
+temperature of the stage. `repNN/run.log` records what the run did (event
+`velocities`, source `drawn` or `input.rst7`). A single restart that holds velocities would start every
 replica from the same state. To continue two or more replicas, give restarts
 that differ in coordinates, velocities or box. A continuation retains the
 restart time. With new velocities, the time starts at 0 ps.
 `input.coordinates_only: true` with any other `start` is an error.
+
+`prepare_summary.json` holds `image_distance_when_turned_A`: the narrowest width of the box at 1 g/cm³ less the
+largest diameter of the solute. During a long run the solute turns, and two periodic images of it can come this close.
+If the value is well below `cut` (10 Å), as for elongated proteins, raise `solvent.buffer_A`.
 
 ## known footguns
 

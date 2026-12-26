@@ -103,6 +103,19 @@ def final_restart(cfg: Dict, rundir: Path, stage: str) -> Path | None:
     return d / f"{stems[-1]}.rst7" if completed_prefix(d, stems) == len(stems) else None
 
 
+def _other_stage_count(cfg: Dict, d: Path, stage: str) -> str:
+    """A hint for an equilibration that finished with another number of stages, as the seven NPT
+    stages of earlier versions."""
+    if stage != "equilibrate":
+        return ""
+    stems = eq_stems(cfg)
+    done = completed_prefix(d, stems)
+    if done < 2 or any(d.glob(f"{stems[done]}.*")):
+        return ""
+    return (f" It holds {done} finished stages, and system.yaml asks for {len(stems)}. If the equilibration was "
+            f"complete, give the md.equilibrate.npt_steps and restraint_weights it ran with ({done - 1} NPT stages)")
+
+
 def run_pipeline(cfg: Dict, workdir: Path, from_stage: str = "prepare",
                  to_stage: str = "mmpbsa", force: bool = False,
                  rundir: Path | None = None) -> Dict:
@@ -236,6 +249,8 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
             new_vel = imported and stage == entry and topology.draws_velocities(cfg, rst, stage)
             track.begin(stage)
             prev = runners[stage](prev, new_vel)
+            if imported and stage == entry:
+                track.velocities(stage, new_vel)
             results[stage] = str(prev)
             track.end(stage, prev)
             continue
@@ -248,7 +263,8 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
         if fin is None:
             raise RuntimeError(
                 f"--from {from_stage} needs a finished {stage} in "
-                f"{rundir / STAGE_DIRS[stage]}; run that stage first or start earlier.")
+                f"{rundir / STAGE_DIRS[stage]}; run that stage first or start earlier."
+                + _other_stage_count(cfg, d, stage))
         stems = {"minimize": ["min1", "min2"], "equilibrate": eq_stems(cfg),
                  "rest_pr": rest_pr_stems(cfg), "pre_pr": pre_pr_stems(cfg),
                  "production": prod_stems(cfg)}[stage]
@@ -286,6 +302,8 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
                                f"{method}. To replace them run {redo_cmd('mmpbsa')}.")
         if all_done and not force:
             changed = mmpbsa.changed_inputs(e_mm, mmpbsa.inputs_fingerprint(cfg, parm, traj))
+            if changed is None and mmpbsa.trajectory_info(traj)[1]:
+                changed = ["processing of the periodic trajectory"]     # no record: before molecules were made whole
             if changed:
                 raise RuntimeError(f"{e_mm} holds results made with other {', '.join(changed)} "
                                    f"than the current ones. To replace them run {redo_cmd('mmpbsa')}.")

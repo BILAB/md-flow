@@ -64,7 +64,7 @@ DEFAULT_MIN = {
 # --- equilibration / c_eq ------------------------------------------------------
 # Default recipe: NVT 200 ps + NPT 800 ps with restraint weights 10→0.1 kcal/mol/Å².
 # The box changes fastest in the first 10 ps of NPT. They are a stage of their own, because
-# pmemd on a GPU can stop if a box edge shrinks by more than 4.5 % in one run (cut: 10).
+# pmemd on a GPU can stop if a box edge shrinks by several per cent in one run (cut: 10).
 # Override either lengths or weights via system.yaml; the two lists must satisfy len(weights) == 1 + len(npt_steps).
 DEFAULT_EQUIL = {
     "dt": 0.002,
@@ -166,6 +166,9 @@ DEFAULT_MMPBSA = {
     "pb": {"indi": 1.0, "exdi": 80.0, "radiopt": 0, "inp": 2, "scale": 2.0,
            "fillratio": 4.0, "linit": 1000, "radii": "mbondi"},
 }
+
+# GB model (igb) and the radii it was parameterized with (Amber manual, generalized Born)
+GB_RADII = {1: "mbondi", 2: "mbondi2", 5: "mbondi2", 7: "bondi", 8: "mbondi3"}
 
 # --- HPC defaults --------------------------------------------------------------
 DEFAULT_HPC = {

@@ -55,7 +55,9 @@ mmpbsa: { igb: 5, saltcon: 0.10 }
     assert cfg["mmpbsa"]["igb"] == 5
     assert cfg["mmpbsa"]["saltcon"] == 0.10
     # untouched defaults still present
-    assert cfg["mmpbsa"]["radii"] == "mbondi3"
+    assert cfg["mmpbsa"]["interval"] == 1
+    # the radii follow the GB model that was chosen
+    assert cfg["mmpbsa"]["radii"] == "mbondi2"
 
 
 def test_render_min_template() -> None:

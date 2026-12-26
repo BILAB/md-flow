@@ -1,12 +1,12 @@
 """Salt, water, disulfides, cofactors and trajectories other than the usual ones."""
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 
 import numpy as np
 import pytest
+from example_files import mmpbsa_results, trajectory
 
 from test_parm7_input import _config, _fake_engines, _restart, _system
 
@@ -157,7 +157,7 @@ def test_ligand_in_the_chain_of_the_protein(tmp_path: Path, monkeypatch) -> None
 
     def program(cmd, cwd):
         if cmd[0] == "MMPBSA.py":
-            (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text("GENERALIZED BORN:\n")
+            (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text(mmpbsa_results())
     monkeypatch.setattr(mmpbsa, "_run", program)
     monkeypatch.setattr(mmpbsa, "trajectory_info", lambda traj: (2, False))
     monkeypatch.setattr(mmpbsa, "_mpi_invocation", lambda max_ranks=None: ["MMPBSA.py"])
@@ -244,9 +244,9 @@ def test_equal_trajectories_under_two_names_are_refused(tmp_path: Path) -> None:
     import os
 
     from mdflow.topology import input_trajectory
-    (tmp_path / "a.nc").write_bytes(b"one")
-    (tmp_path / "b.nc").write_bytes(b"two")
-    shutil.copy(tmp_path / "a.nc", tmp_path / "copy.nc")
+    trajectory(tmp_path / "a.nc", seed=1)
+    trajectory(tmp_path / "b.nc", seed=2)
+    trajectory(tmp_path / "copy.nc", seed=1, title="another title", first_time=501.0)
     os.link(tmp_path / "a.nc", tmp_path / "link.nc")
     text = "replicas: 2\ninput: {parm7: s.parm7, trajectory: [a.nc, %s], start: mmpbsa}\n"
     assert input_trajectory(_config(tmp_path, text % "b.nc"), 2).name == "b.nc"
@@ -302,7 +302,6 @@ def test_refused_resume_leaves_the_records_of_the_run(tmp_path: Path, monkeypatc
     with pytest.raises(RuntimeError, match="different inputs"):
         pipeline.run_replicas(_config(tmp_path, text % ", coordinates_only: true"), tmp_path, to_stage="production")
     assert summary.read_bytes() == before
-    assert [v["new_velocities"] for v in json.loads(before)["coordinates"].values()] == [False]
     assert "irest=1" in next((tmp_path / "rep01/f_pr").glob("*.in")).read_text().replace(" ", "")
 
 
@@ -327,7 +326,7 @@ def test_mmpbsa_without_decomposition(tmp_path: Path, monkeypatch) -> None:
     def program(cmd, cwd):
         if cmd[0] == "MMPBSA.py":
             assert "-do" not in cmd
-            (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text("GENERALIZED BORN:\n")
+            (Path(cwd) / cmd[cmd.index("-o") + 1]).write_text(mmpbsa_results())
     d = _mmpbsa_case(tmp_path, monkeypatch, "[]", program)
     assert "&decomp" not in (d / "mmpbsa.in").read_text() and "&gb" in (d / "mmpbsa.in").read_text()
     assert [p.name for p in d.glob("RESULTS*")] == ["RESULTS_MMPBSA.dat"] and not list(d.glob("DECOMP*"))
@@ -371,7 +370,7 @@ def test_outside_trajectory_is_counted_by_frames(tmp_path: Path, times) -> None:
             trajectory_summary(path, 2)
 
 
-def test_submit_script_asks_for_cpptraj_where_the_gate_or_the_join_needs_it(tmp_path: Path) -> None:
+def test_submit_script_asks_for_cpptraj_where_it_is_needed(tmp_path: Path) -> None:
     from mdflow.sites.runner import render_submit_script
 
     def asks(stage, **kwargs):
@@ -380,7 +379,8 @@ def test_submit_script_asks_for_cpptraj_where_the_gate_or_the_join_needs_it(tmp_
         return "cpptraj not on PATH" in script
     elsewhere = ("minimize", "equilibrate")
     assert all(map(asks, ("equilibrate", "rest_pr", "pre_pr", "production")))
-    assert not asks("minimize") and not asks("mmpbsa")
+    assert not asks("minimize")
+    assert asks("mmpbsa")                       # it makes the molecules of periodic frames whole
     assert not asks("rest_pr", gate=False) and not asks("pre_pr", skip=elsewhere)
     assert asks("production", gate=False) and not asks("production", gate=False, join=False)
 

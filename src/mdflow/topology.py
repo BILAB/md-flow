@@ -101,6 +101,29 @@ def salt_ion(name: str, sign: int) -> Tuple[str, str, str]:
     return (key, *SALT_IONS[key][1:])
 
 
+def _image_distance_when_turned(top, vectors) -> float | None:
+    """Shortest distance between two images of the solute in its worst orientation: the smallest
+    width of the box less the largest diameter of the solute (heavy atoms)."""
+    import numpy as np
+    from scipy.spatial import ConvexHull, QhullError
+    from scipy.spatial.distance import pdist
+    if getattr(top, "coordinates", None) is None:
+        return None
+    heavy = [a.idx for r in top.residues if not pdblib.is_solvent(r.name, n_atoms=len(r.atoms))
+             for a in r.atoms if getattr(a, "atomic_number", 0) > 1]
+    if len(heavy) < 2:
+        return None
+    xyz = np.asarray(top.coordinates).reshape(-1, 3)[heavy]
+    try:
+        xyz = xyz[ConvexHull(xyz).vertices]
+    except (QhullError, ValueError):
+        pass
+    a, b, c = np.asarray(vectors, dtype=float)
+    volume = abs(np.linalg.det(np.array([a, b, c])))
+    width = min(volume / np.linalg.norm(np.cross(u, v)) for u, v in ((a, b), (b, c), (a, c)))
+    return float(width - pdist(xyz).max())
+
+
 def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 0,
                           *, box=None, initial_ions=(0, 0)) -> Dict:
     """Read the finished topology back and fail on what a silently skipped step
@@ -132,6 +155,10 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
         "density_g_cm3": round(float(mass / (6.02214076e-1 * volume)), 4),
         pos: single_atoms.count(pos), neg: single_atoms.count(neg), "WAT": names.count("WAT"),
     }
+    # the box as it will be after the equilibration, at about 1 g/cm3
+    turned = _image_distance_when_turned(top, np.asarray(vectors) * min(1.0, summary["density_g_cm3"]) ** (1 / 3))
+    if turned is not None:
+        summary["image_distance_when_turned_A"] = round(turned, 1)
     if n_disulfides:
         ss = [b for b in top.bonds if b.atom1.name == b.atom2.name == "SG"]
         xyz = np.asarray(top.coordinates)
@@ -150,7 +177,9 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
     salt = cfg["solvent"]["ion_concentration"]
     expected_pairs = volume * salt * 6.02214076e-4
     pairs = min(summary[pos] - initial_ions[0], summary[neg] - initial_ions[1])
-    if abs(pairs - expected_pairs) > 0.501:          # genion rounds in single precision
+    # genion rounds to the nearest number in single precision, so only a value next to .5 may go either way
+    margin = 1e-4 * max(1.0, expected_pairs)
+    if not int(expected_pairs - margin + 0.5) <= pairs <= int(expected_pairs + margin + 0.5):
         raise RuntimeError(f"solvent.ion_concentration: {salt} M requires {expected_pairs:.0f} "
                            f"added {pos}/{neg} pairs in this box. The topology has {pairs}")
     return summary
@@ -320,13 +349,28 @@ def input_trajectory(cfg: Dict, replica: int = 1) -> Path:
 
 
 def _refuse_equal_trajectories(files: List[Path]) -> None:
-    """The same data under two names is not two samples. Files of the same size are
-    compared; two different runs already differ in the first frame."""
-    import filecmp
+    """The same frames under two names are not two samples. The coordinates decide, because a
+    copy with another title or another time origin differs as a file."""
+    import numpy as np
+
+    from .analysis import _nc
+    ends = []
+    for path in files:
+        if not path.is_file():
+            ends.append(None)
+            continue
+        try:
+            with _nc(path) as variables:
+                xyz = variables["coordinates"]
+                n = int(xyz.shape[0])
+                ends.append((n, np.array(xyz[0]), np.array(xyz[n - 1])) if n else None)
+        except (OSError, KeyError, TypeError, ValueError):
+            ends.append(None)              # not a readable trajectory: reported where it is read
     for i, a in enumerate(files):
-        for b in files[:i]:
-            if a.is_file() and b.is_file() and a.stat().st_size == b.stat().st_size \
-                    and (a.samefile(b) or filecmp.cmp(a, b, shallow=False)):
+        for k, b in enumerate(files[:i]):
+            x, y = ends[i], ends[k]
+            if x and y and x[0] == y[0] and x[1].shape == y[1].shape \
+                    and np.array_equal(x[1], y[1]) and np.array_equal(x[2], y[2]):
                 raise ValueError(f"input.trajectory: {b} and {a} hold the same data. The same trajectory "
                                  f"counted twice is not a second sample; for one trajectory set replicas: 1")
 
@@ -447,7 +491,7 @@ def _check_imported(cfg: Dict, parm: Path, rsts: List[Path], trajs: List[Path]) 
             raise ValueError(f"{src} has no box. mdflow runs periodic systems only; solvate the "
                              f"system and save the coordinates with the box")
         if start in VELOCITY_STAGES:
-            info["new_velocities"] = draws_velocities(cfg, src, start)
+            draws_velocities(cfg, src, start)       # refuses replicas that would all start the same
         summary["coordinates"][str(src)] = info      # by path: replicas may share a file name
     _refuse_equal_trajectories(trajs)
     for src in trajs:
@@ -581,7 +625,28 @@ def _check_input_connections(src: Path) -> List[Tuple[ResKey, ResKey]]:
             "the connection records just to bypass this check. Metal coordination "
             "and covalent bonds must be resolved explicitly."
         )
+    _refuse_undeclared_disulfides(src, disulfides)
     return disulfides
+
+
+def _refuse_undeclared_disulfides(src: Path, declared: List[Tuple[ResKey, ResKey]]) -> None:
+    """Two Cys at the distance of a bond, without a record: LEaP would protonate both and the
+    MD would push them apart."""
+    import gemmi
+    known = {frozenset(pair) for pair in declared}
+    sulfur = []
+    for chain in next(iter(gemmi.read_structure(str(src))), ()):
+        for residue in chain:
+            if residue.name in ("CYS", "CYX"):
+                key = (chain.name, residue.seqid.num, residue.seqid.icode.strip())
+                sulfur += [(key, atom.pos) for atom in residue if atom.name == "SG"]
+    close = sorted({(a, b) if a < b else (b, a) for i, (a, x) in enumerate(sulfur) for b, y in sulfur[:i]
+                    if a != b and x.dist(y) < 2.5 and frozenset((a, b)) not in known})
+    if close:
+        shown = ", ".join("-".join(f"{c}:{n}{i}" for c, n, i in pair) for pair in close)
+        raise ValueError(f"{src}: the SG atoms of Cys {shown} are closer than 2.5 A, but no disulfide is declared. "
+                         "Add an SSBOND record (PDB) or a disulf record of struct_conn (mmCIF), or separate them "
+                         "if they are reduced")
 
 
 def _res_key_of_field(field: str) -> ResKey:
@@ -779,8 +844,15 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     gmx = _gmx_exec()
     ions_mdp = a_top / "ions.mdp"
     shutil.copy2(render.package_static("ions.mdp"), ions_mdp)
-    _run([gmx, "grompp", "-f", "ions.mdp", "-c", "solvated.gro", "-p",
-          "solvated.top", "-o", "ions.tpr", "-maxwarn", "9999"], cwd=a_top)
+    # GROMACS warns once about a net charge, which genion is about to neutralize. Any other
+    # warning means that the topology was not read as LEaP wrote it.
+    charged = abs(sum(a.charge for a in amber.atoms)) >= 1e-3
+    try:
+        _run([gmx, "grompp", "-f", "ions.mdp", "-c", "solvated.gro", "-p",
+              "solvated.top", "-o", "ions.tpr", "-maxwarn", str(int(charged))], cwd=a_top)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError("gmx grompp refused the solvated system before the ions were placed. See its "
+                           "WARNING or ERROR text above") from exc
     salt = cfg["solvent"]["ion_concentration"]
     # Pass uppercase ion names so the PDB columns are case-stable across gmx
     # versions; AMBER expects 'Na+' / 'Cl-' which we substitute in step 7.
