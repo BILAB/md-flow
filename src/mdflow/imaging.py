@@ -14,6 +14,7 @@ import numpy as np
 from .amber_input import image_shifts
 
 Edge = Tuple[int, int]
+_NEIGHBOURS = np.array(list(itertools.product((0, -1, 1), repeat=3)), dtype=float)
 
 
 def box_vectors(lengths_angles: Sequence[float]) -> np.ndarray:
@@ -41,9 +42,17 @@ def _components(n: int, edges: Sequence[Edge]) -> np.ndarray:
     return connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n)), directed=False)[1]
 
 
-def joined(xyz: np.ndarray, box: np.ndarray, edges: Sequence[Edge]) -> np.ndarray:
-    """Move atoms by lattice vectors until every pair of `edges` is in its closest image.
-    Atoms without an edge stay."""
+def nearest(displacement: np.ndarray, box: np.ndarray) -> np.ndarray:
+    """The lattice vector that makes `displacement` shortest. Rounding along the three axes, as in
+    the periodic forces of OpenMM, finds it only for short displacements in a skewed cell."""
+    first = image_shifts(displacement, box) @ box
+    choices = first + _NEIGHBOURS @ box
+    return choices[int(np.argmin(np.einsum("ij,ij->i", displacement + choices, displacement + choices)))]
+
+
+def joined(xyz: np.ndarray, box: np.ndarray, edges: Sequence[Edge], like: np.ndarray | None = None) -> np.ndarray:
+    """Move atoms by lattice vectors until every pair of `edges` is in its closest image, or in the
+    image that is closest to its arrangement in `like`. Atoms without an edge stay."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import breadth_first_order
     out = np.array(xyz, dtype=float)
@@ -57,7 +66,8 @@ def joined(xyz: np.ndarray, box: np.ndarray, edges: Sequence[Edge]) -> np.ndarra
         order, before = breadth_first_order(graph, root, directed=False)
         for atom in order[1:]:
             parent = before[atom]
-            out[atom] += image_shifts(out[atom] - out[parent], box) @ box
+            goal = 0.0 if like is None else like[atom] - like[parent]
+            out[atom] += nearest(out[atom] - out[parent] - goal, box)
     return out
 
 
@@ -70,12 +80,12 @@ def complex_edges(xyz: np.ndarray, box: np.ndarray, bonds: Sequence[Edge], atoms
     edges = [(int(a), int(b)) for a, b in bonds if labels[a] in wanted]
     whole = joined(xyz, box, edges)
     members = {m: np.flatnonzero(labels == m) for m in wanted}
-    lattice = np.array(list(itertools.product((0, -1, 1), repeat=3))) @ box
+    lattice = _NEIGHBOURS @ box
     rest = sorted(wanted, key=lambda m: (-len(members[m]), m))
     current, best = rest.pop(0), {}
     centre = whole[members[current]].mean(axis=0)
     for m in rest:                              # within one box of the first molecule
-        whole[members[m]] += image_shifts(whole[members[m]].mean(axis=0) - centre, box) @ box
+        whole[members[m]] += nearest(whole[members[m]].mean(axis=0) - centre, box)
     while rest:
         tree = cKDTree(whole[members[current]])
         for m in rest:

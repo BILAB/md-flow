@@ -124,6 +124,12 @@ def test_the_ligand_is_not_guessed_in_a_dimer(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"also holds LIG \(A:3\)"):
         masks(("ALA", "A", 1), ("GLY", "A", 2), ("LIG", "A", 3, lig), ("SER", "B", 1))
     assert masks(*dimer, receptor_chains=["A"], ligand_chains=["B"])["ligand_mask"] == ":3-4"
+    for receptor in (["A"], ["B"]):                      # half of the answer is still a guess
+        with pytest.raises(ValueError, match="which molecule is the ligand"):
+            masks(*dimer, receptor_chains=receptor)
+    sugar = ("P", "C1'", "C3'", "C4'")
+    with pytest.raises(ValueError, match="same sequence"):
+        masks(("A", "A", 1, sugar), ("U", "A", 2, sugar), ("A", "B", 1, sugar), ("U", "B", 2, sugar))
     # nothing else can be meant: a small molecule, or a peptide on its receptor
     assert masks(("ALA", "A", 1), ("GLY", "A", 2), ("LIG", "B", 1, lig))["ligand_mask"] == ":3-3"
     assert masks(("ALA", "A", 1), ("GLY", "A", 2), ("SER", "B", 1))["ligand_mask"] == ":3-3"
@@ -146,6 +152,18 @@ def test_cysteines_at_bond_distance_need_a_record(tmp_path: Path) -> None:
     assert _check_input_connections(path) == [(("A", 3, ""), ("A", 40, ""))]
     path.write_text(atom(1, "A", 3, 0.0) + atom(2, "A", 40, 3.4) + "END\n")
     assert _check_input_connections(path) == []
+
+    def alternate(i, n, x, loc):
+        line = atom(i, "A", n, x)
+        return line[:16] + loc + line[17:]
+    # 7 A apart in both conformers, and 2 A only between A of one and B of the other
+    path.write_text(alternate(1, 3, 0.0, "A") + alternate(2, 3, 5.0, "B")
+                    + alternate(3, 40, 7.0, "A") + alternate(4, 40, 12.0, "B") + "END\n")
+    assert _check_input_connections(path) == []
+    path.write_text(alternate(1, 3, 0.0, "A") + alternate(2, 3, 5.0, "B")
+                    + alternate(3, 40, 7.0, "A") + alternate(4, 40, 7.0, "B") + "END\n")
+    with pytest.raises(ValueError, match="no disulfide is declared"):
+        _check_input_connections(path)
 
 
 @pytest.mark.parametrize("expected, pairs, ok", [
@@ -200,12 +218,24 @@ def test_periodic_results_without_the_present_processing_are_not_reused(tmp_path
         with pytest.raises(RuntimeError, match="made with other processing"):
             run(True, record)
         assert run(False, record).endswith("RESULTS_MMPBSA.dat")             # no box, nothing changed
+        # 0.1.0 repaired the frames without a note in the record; its cpptraj input shows it
+        run(True, "")
+        (e_mm / "mmpbsa_image.in").write_text("parm x\ntrajin y\nfiximagedbonds\nautoimage\nstrip :WAT\nrun\nquit\n")
+        path = e_mm / "mmpbsa_inputs.json"
+        kept = json.loads(path.read_text())
+        path.unlink()
+        if record:
+            path.write_text(json.dumps({k: v for k, v in kept.items() if k != record}))
+        assert pipeline.run_replicas(cfg, tmp_path, from_stage="mmpbsa")["rep01"]["mmpbsa"].endswith("RESULTS_MMPBSA.dat")
+        (e_mm / "mmpbsa_image.in").write_text("parm x\ntrajin y\nautoimage\nrun\nquit\n")
+        with pytest.raises(RuntimeError, match="made with other processing"):
+            pipeline.run_replicas(cfg, tmp_path, from_stage="mmpbsa")
 
 
 def test_results_of_other_radii_are_not_averaged(tmp_path: Path) -> None:
     from mdflow.analysis import _mmpbsa_conditions, _mmpbsa_groups, parse_mmpbsa
     rows = []
-    for n, radii in enumerate(("mbondi3", "mbondi3", "bondi", None), 1):
+    for n, radii in enumerate(("mbondi3", "mbondi3", "bondi", None, "mbondi3 with other values"), 1):
         d = tmp_path / f"rep{n:02d}"
         d.mkdir()
         (d / "RESULTS_MMPBSA.dat").write_text(mmpbsa_results(total=n))
@@ -214,13 +244,17 @@ def test_results_of_other_radii_are_not_averaged(tmp_path: Path) -> None:
             text = (d / "complex.parm7").read_text()
             head, _, tail = text.partition("%FLAG RADII")
             head = head.partition("%FLAG RADIUS_SET")[0]
-            (d / "complex.parm7").write_text(f"{head}%FLAG RADIUS_SET\n%FORMAT(1a80)\nset {radii}\n%FLAG RADII{tail}")
+            values, _, rest = tail.partition("%FLAG")
+            size = {"mbondi3": 1.7, "bondi": 1.5}.get(radii, 1.75)
+            values = f"\n%FORMAT(5E16.8)\n  {size:.8E}  {size:.8E}\n"
+            (d / "complex.parm7").write_text(f"{head}%FLAG RADIUS_SET\n%FORMAT(1a80)\nset {radii[:7]}\n"
+                                             f"%FLAG RADII{values}%FLAG{rest}")
             (d / "mmpbsa_inputs.json").write_text("{}")
         row = {**parse_mmpbsa(d / "RESULTS_MMPBSA.dat", "gb"), "id": d.name}
         row["settings"].update(_mmpbsa_conditions(d))
         rows.append(row)
     groups = _mmpbsa_groups({"replicas": rows})
-    assert [g["replicas"] for g in groups] == [["rep01", "rep02"], ["rep03"], ["rep04"]]
+    assert [g["replicas"] for g in groups] == [["rep01", "rep02"], ["rep03"], ["rep04"], ["rep05"]]
     assert groups[0]["quantities"]["DELTA TOTAL"]["mean"] == 1.5
 
 
@@ -314,3 +348,81 @@ def test_the_box_is_compared_with_the_length_of_the_solute() -> None:
     assert _image_distance_when_turned(top, np.diag([50.0, 38.0, 41.0])) == pytest.approx(8.0)
     skew = np.array([[40.0, 0, 0], [20.0, 40 * 3 ** 0.5 / 2, 0], [0, 0, 60.0]])      # width 34.64
     assert _image_distance_when_turned(top, skew) == pytest.approx(40 * 3 ** 0.5 / 2 - 30)
+
+
+def test_a_heading_is_not_a_finished_stage(tmp_path: Path) -> None:
+    from mdflow import mmpbsa, pipeline
+    cfg = _config(tmp_path, "input: {pdb: in.pdb}\nmmpbsa: {decomp: [2]}\n")
+    e_mm = tmp_path / "g_mmpbsa"
+    e_mm.mkdir()
+    (e_mm / "DECOMP_MMPBSA_PER_RESIDUE.dat").write_text("x")
+    for text, done in (("GENERALIZED BORN:\n", False), (mmpbsa_results(), True), (mmpbsa_results("pb"), True)):
+        (e_mm / "RESULTS_MMPBSA.dat").write_text(text)
+        assert mmpbsa.finished(e_mm, cfg) is done and pipeline.status(tmp_path, cfg)["mmpbsa"] is done
+    (e_mm / "DECOMP_MMPBSA_PER_RESIDUE.dat").unlink()
+    assert not mmpbsa.finished(e_mm, cfg)
+
+
+def test_two_names_of_one_atom_are_found_in_the_topology(tmp_path: Path) -> None:
+    from mdflow.restraints import emit_disang
+    parm = _parm(tmp_path / "s.parm7", [("ALA", [("N", 7), ("CA", 6)]), "LIG"])
+    angle = {"r2": 150, "r3": 180, "k": 100}
+    with pytest.raises(ValueError, match="names one atom of the topology twice"):
+        emit_disang([{"atoms": [":1@N", ":1@CA", "1@N"], **angle}], parm, tmp_path / "d")
+    assert emit_disang([{"atoms": [":1@N", ":1@CA", ":2@CA"], **angle}], parm, tmp_path / "d") == 1
+
+
+def test_trajectories_that_differ_only_in_the_middle_are_two(tmp_path: Path) -> None:
+    import numpy as np
+    from parmed.amber import NetCDFTraj
+
+    from mdflow.topology import _refuse_equal_trajectories
+
+    def write(name, middle):
+        xyz = np.zeros((121, 2, 3))
+        xyz[60] = middle
+        out = NetCDFTraj.open_new(str(tmp_path / name), 2, box=False)
+        for i, frame in enumerate(xyz):
+            out.add_coordinates(frame)
+            out.add_time(float(i))
+        out.close()
+        return tmp_path / name
+    a, b, c = write("a.nc", 1.0), write("b.nc", 2.0), write("c.nc", 1.0)
+    _refuse_equal_trajectories([a, b])
+    with pytest.raises(ValueError, match="hold the same data"):
+        _refuse_equal_trajectories([a, b, c])
+
+
+def test_the_numerical_born_model_has_its_own_section(tmp_path: Path) -> None:
+    from mdflow.analysis import AnalysisError, parse_mmpbsa
+    path = tmp_path / "r.dat"
+    both = "|&gb\n|  igb=%d, saltcon=0.15,\n|/\n" + mmpbsa_results(total=1.0) \
+        + mmpbsa_results(total=2.0).replace("GENERALIZED BORN:", "GENERALIZED BORN (GBNSR6):")
+    path.write_text(both % 66)
+    assert parse_mmpbsa(path, "gb")["delta_total_mean"] == 2.0
+    path.write_text(both % 8)
+    assert parse_mmpbsa(path, "gb")["delta_total_mean"] == 1.0
+    path.write_text("|&gb\n|  igb=66, saltcon=0.15,\n|/\n" + mmpbsa_results())
+    with pytest.raises(AnalysisError, match="GBNSR6"):
+        parse_mmpbsa(path, "gb")
+    cfg = _config(tmp_path, "input: {pdb: in.pdb}\nmmpbsa: {igb: 66, decomp: []}\n")
+    assert cfg["mmpbsa"]["igb"] == 66 and cfg["mmpbsa"]["radii"] == "mbondi3"
+
+
+NET_CHARGE = ("WARNING 1 [file solvated.top, line 36402]:\n  You are using Ewald electrostatics in a system with net charge. "
+              "This can\n  lead to severe artifacts, such as ions moving into regions with low\n  dielectric.\n\n")
+
+
+@pytest.mark.parametrize("text, code, ok", [
+    ("NOTE 1 [file ions.mdp]:\n  For a correct single-point energy\n\n", 0, True), (NET_CHARGE, 0, True),
+    ("WARNING 1 [file ions.mdp]:\n  Unknown left-hand 'rvdq' in parameter file\n\n", 0, False), ("Fatal error\n", 1, False)])
+def test_only_the_warning_about_the_charge_is_passed(tmp_path: Path, monkeypatch, text, code, ok) -> None:
+    import types
+
+    from mdflow import topology
+    monkeypatch.setattr(topology.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=text, returncode=code))
+    if ok:
+        topology._grompp_before_ions(["gmx", "grompp"], tmp_path)
+    else:
+        with pytest.raises(RuntimeError, match="does not accept the solvated system"):
+            topology._grompp_before_ions(["gmx", "grompp"], tmp_path)

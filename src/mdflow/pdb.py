@@ -609,8 +609,8 @@ def derive_mmpbsa_masks(
         raise ValueError(
             "Cannot derive receptor mask: `receptor_chains` is empty."
         )
-    if not ligand_chains and not receptor_chains:
-        _refuse_unclear_ligand(residues, rc[0], lc[0])
+    if not ligand_chains:
+        _refuse_unclear_ligand(residues, rc, lc[0])
     unknown = [c for c in rc + lc if c not in counts]
     if unknown:
         raise ValueError(f"mmpbsa chain(s) {unknown} not among the solute chains {chain_ids} "
@@ -657,23 +657,23 @@ def derive_mmpbsa_masks(
     return masks
 
 
-def _refuse_unclear_ligand(residues, receptor: str, ligand: str) -> None:
+def _refuse_unclear_ligand(residues, receptor: List[str], ligand: str) -> None:
     """The second chain is taken as the ligand only if nothing else could be meant. In a dimer with a
     substrate, it would give the energy between the subunits."""
-    peptide = {}
-    others = []
+    names, polymer, others = {}, set(), []
     for r in residues:
-        if {"N", "CA", "C"} <= set(r["atoms"]):
-            peptide.setdefault(r["chain"], []).append(r["name"])
+        names.setdefault(r["chain"], []).append(r["name"])
+        if {"N", "CA", "C"} <= set(r["atoms"]) or {"C1'", "C3'", "C4'"} <= set(r["atoms"]):
+            polymer.add(r["chain"])
         elif len(r["atoms"]) > 1:
             others.append(f"{r['name']} ({r['chain']}:{r['number']})")
-    if ligand not in peptide:
-        return
     why = ""
-    if peptide.get(receptor) == peptide[ligand]:
-        why = f"chains {receptor} and {ligand} have the same sequence"
-    elif others:
-        why = f"chain {ligand} is a peptide chain, and the complex also holds {', '.join(others[:5])}"
+    if ligand in receptor:
+        why = f"chain {ligand} is the receptor"
+    elif any(names[c] == names[ligand] for c in receptor):
+        why = f"chains {receptor[0]} and {ligand} have the same sequence"
+    elif ligand in polymer and others:
+        why = f"chain {ligand} is a polymer, and the complex also holds {', '.join(others[:5])}"
     if why:
         raise ValueError(f"mmpbsa: which molecule is the ligand? {why}. Set mmpbsa.ligand_mask (e.g. ':LIG'), or "
                          "mmpbsa.receptor_chains and mmpbsa.ligand_chains")

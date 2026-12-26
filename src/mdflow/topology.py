@@ -185,6 +185,19 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
     return summary
 
 
+def _grompp_before_ions(cmd: List[str], cwd: Path) -> None:
+    """GROMACS warns about a net charge, which genion is about to neutralize. Any other warning
+    means that the system is not read as LEaP wrote it."""
+    print(f"[mdflow] $ {' '.join(cmd)}", flush=True, file=sys.stderr)
+    proc = subprocess.run(cmd, cwd=str(cwd), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    sys.stderr.write(proc.stdout)
+    warnings = re.findall(r"^WARNING \d+[^\n]*\n(.*?)(?=\n\s*\n|\Z)", proc.stdout, re.S | re.M)
+    others = [" ".join(w.split()) for w in warnings if "system with net charge" not in " ".join(w.split())]
+    if proc.returncode or others:
+        raise RuntimeError("gmx grompp does not accept the solvated system before the ions are placed: "
+                           + ("; ".join(others) or "see its output above"))
+
+
 def _close_box(top) -> None:
     """Shrink the box to the atoms and remove the water that then overlaps at the faces.
 
@@ -351,28 +364,28 @@ def input_trajectory(cfg: Dict, replica: int = 1) -> Path:
 def _refuse_equal_trajectories(files: List[Path]) -> None:
     """The same frames under two names are not two samples. The coordinates decide, because a
     copy with another title or another time origin differs as a file."""
+    for i, a in enumerate(files):
+        for b in files[:i]:
+            if a.is_file() and b.is_file() and _same_frames(a, b):
+                raise ValueError(f"input.trajectory: {b} and {a} hold the same data. The same trajectory "
+                                 f"counted twice is not a second sample; for one trajectory set replicas: 1")
+
+
+def _same_frames(a: Path, b: Path) -> bool:
     import numpy as np
 
     from .analysis import _nc
-    ends = []
-    for path in files:
-        if not path.is_file():
-            ends.append(None)
-            continue
-        try:
-            with _nc(path) as variables:
-                xyz = variables["coordinates"]
-                n = int(xyz.shape[0])
-                ends.append((n, np.array(xyz[0]), np.array(xyz[n - 1])) if n else None)
-        except (OSError, KeyError, TypeError, ValueError):
-            ends.append(None)              # not a readable trajectory: reported where it is read
-    for i, a in enumerate(files):
-        for k, b in enumerate(files[:i]):
-            x, y = ends[i], ends[k]
-            if x and y and x[0] == y[0] and x[1].shape == y[1].shape \
-                    and np.array_equal(x[1], y[1]) and np.array_equal(x[2], y[2]):
-                raise ValueError(f"input.trajectory: {b} and {a} hold the same data. The same trajectory "
-                                 f"counted twice is not a second sample; for one trajectory set replicas: 1")
+    if a.samefile(b):
+        return True
+    try:
+        with _nc(a) as first, _nc(b) as second:
+            x, y = first["coordinates"], second["coordinates"]
+            if x.shape != y.shape:
+                return False
+            # two runs differ in the first frame, so a copy alone is read to the end
+            return all(np.array_equal(x[k:k + 50], y[k:k + 50]) for k in range(0, x.shape[0], 50))
+    except (OSError, KeyError, TypeError, ValueError):
+        return False                       # not a readable trajectory: reported where it is read
 
 
 def _parm7_flags(parm: Path) -> set:
@@ -639,9 +652,11 @@ def _refuse_undeclared_disulfides(src: Path, declared: List[Tuple[ResKey, ResKey
         for residue in chain:
             if residue.name in ("CYS", "CYX"):
                 key = (chain.name, residue.seqid.num, residue.seqid.icode.strip())
-                sulfur += [(key, atom.pos) for atom in residue if atom.name == "SG"]
-    close = sorted({(a, b) if a < b else (b, a) for i, (a, x) in enumerate(sulfur) for b, y in sulfur[:i]
-                    if a != b and x.dist(y) < 2.5 and frozenset((a, b)) not in known})
+                sulfur += [(key, atom.pos, atom.altloc) for atom in residue if atom.name == "SG"]
+    # two alternate locations of different names are never there together
+    close = sorted({(a, b) if a < b else (b, a) for i, (a, x, p) in enumerate(sulfur) for b, y, q in sulfur[:i]
+                    if a != b and x.dist(y) < 2.5 and frozenset((a, b)) not in known
+                    and (p == q or "\0" in (p, q))})
     if close:
         shown = ", ".join("-".join(f"{c}:{n}{i}" for c, n, i in pair) for pair in close)
         raise ValueError(f"{src}: the SG atoms of Cys {shown} are closer than 2.5 A, but no disulfide is declared. "
@@ -844,15 +859,8 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     gmx = _gmx_exec()
     ions_mdp = a_top / "ions.mdp"
     shutil.copy2(render.package_static("ions.mdp"), ions_mdp)
-    # GROMACS warns once about a net charge, which genion is about to neutralize. Any other
-    # warning means that the topology was not read as LEaP wrote it.
-    charged = abs(sum(a.charge for a in amber.atoms)) >= 1e-3
-    try:
-        _run([gmx, "grompp", "-f", "ions.mdp", "-c", "solvated.gro", "-p",
-              "solvated.top", "-o", "ions.tpr", "-maxwarn", str(int(charged))], cwd=a_top)
-    except subprocess.CalledProcessError as exc:
-        raise RuntimeError("gmx grompp refused the solvated system before the ions were placed. See its "
-                           "WARNING or ERROR text above") from exc
+    _grompp_before_ions([gmx, "grompp", "-f", "ions.mdp", "-c", "solvated.gro", "-p",
+                         "solvated.top", "-o", "ions.tpr", "-maxwarn", "1"], a_top)
     salt = cfg["solvent"]["ion_concentration"]
     # Pass uppercase ion names so the PDB columns are case-stable across gmx
     # versions; AMBER expects 'Na+' / 'Cl-' which we substitute in step 7.

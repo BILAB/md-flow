@@ -167,8 +167,8 @@ DEFAULT_MMPBSA = {
            "fillratio": 4.0, "linit": 1000, "radii": "mbondi"},
 }
 
-# GB model (igb) and the radii it was parameterized with (Amber manual, generalized Born)
-GB_RADII = {1: "mbondi", 2: "mbondi2", 5: "mbondi2", 7: "bondi", 8: "mbondi3"}
+# GB model (igb) and the radii recommended for it (Amber 2024 manual, table 4.1); none for GBNSR6 (66)
+GB_RADII = {1: "mbondi", 2: "mbondi2", 5: "mbondi2", 7: "bondi", 8: "mbondi3", 66: None}
 
 # --- HPC defaults --------------------------------------------------------------
 DEFAULT_HPC = {

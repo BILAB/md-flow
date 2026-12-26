@@ -359,12 +359,12 @@ def _pair_mmpbsa_settings(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: P
     mb, written = cfg["mmpbsa"], user_cfg.get("mmpbsa") or {}
     paired = defaults.GB_RADII.get(mb["igb"])
     if mb["method"] == "gb":
-        if paired is None:
+        if mb["igb"] not in defaults.GB_RADII:
             raise ValueError(f"{path}: mmpbsa.igb must be one of {', '.join(map(str, defaults.GB_RADII))}, "
                              f"got {mb['igb']}")
         if written.get("radii") is None:
-            mb["radii"] = paired
-        elif mb["radii"] != paired:
+            mb["radii"] = paired or mb["radii"]
+        elif paired and mb["radii"] != paired:
             print(f"[mdflow] Warning: mmpbsa.igb: {mb['igb']} was parameterized with {paired} radii, "
                   f"not {mb['radii']}", file=sys.stderr)
     salt = (user_cfg.get("solvent") or {}).get("ion_concentration")

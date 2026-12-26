@@ -13,8 +13,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `r3: 8` and pushed the atoms apart above that.
   - An angle restraint needs `r2`, `r3` and `k`. The former default, 85–135°, suited no in-line attack.
   - Windows out of order, or without a force outside them, are refused.
-  - MM/PBSA without a chosen ligand stops in a dimer of equal chains, and if the second chain is a peptide and the
-    complex holds a small molecule. It gave the energy between the subunits.
+  - MM/PBSA without a chosen ligand stops in a dimer of equal chains, and if the second chain is a peptide or a nucleic
+    acid and the complex holds a small molecule. It gave the energy between the subunits.
   - `prepare` stops if two SG atoms are closer than 2.5 Å and no disulfide is declared. It cut such bonds.
   - `mmpbsa.radii` follows `mmpbsa.igb`, and `mmpbsa.saltcon` follows `solvent.ion_concentration`, if they are not set.
     Radii of another GB model, and ff19SB with a water other than OPC, give a warning.
@@ -28,7 +28,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **OpenMM pulled the chains of a complex apart** if the starting coordinates held them on two sides of the box. In a
   test of 14 ps, the distance of two peptides changed by −1.7 Å; it now stays within 0.1 Å. Systems that `prepare`
   built were not affected.
-- **MM/PBSA results from before the repair of periodic molecules were reused** on a resume. They are refused now.
+- **MM/PBSA results from before the repair of periodic molecules were reused** on a resume. They are refused now;
+  results of mdflow 0.1.0 are kept.
 - Averages over replicas keep MM/PBSA results with other atomic radii apart.
 - The equilibration gate no longer takes a chain in another periodic image for drift.
 
@@ -38,6 +39,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The same trajectory under two names is found by its coordinates, also with another title or time origin.
 - `prepare` passes on every GROMACS warning except the one about the net charge, which it is about to neutralize.
 - OpenMM accepts rhombic dodecahedra and octahedra with exact angles.
+- The analysis reads MM/PBSA results of GBNSR6 (`igb: 66`).
 - The job script checks for cpptraj before MM/PBSA, and the MPI check for a failed start.
 
 ## [0.1.0] — 2026-12-24

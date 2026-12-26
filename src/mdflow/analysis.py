@@ -585,7 +585,9 @@ def parse_mmpbsa(path: Path, method: str) -> dict:
     if not unit:
         raise AnalysisError("MM/PBSA result has no recognized energy units")
     heading = "POISSON BOLTZMANN" if method == "pb" else "GENERALIZED BORN"
-    sections = list(re.finditer(r"^\s*(POISSON BOLTZMANN|GENERALIZED BORN)\s*:\s*$", text, re.I | re.M))
+    if method == "gb" and re.search(r"^\|\s*igb\s*=\s*66\b", text, re.M):
+        heading += " (GBNSR6)"                   # MMPBSA.py also prints the energy of its ordinary GB model
+    sections = list(re.finditer(r"^\s*(POISSON BOLTZMANN|GENERALIZED BORN(?: \(GBNSR6\))?)\s*:\s*$", text, re.I | re.M))
     selected = [i for i, match in enumerate(sections) if match.group(1).upper() == heading]
     if len(selected) != 1:
         raise AnalysisError(f"MM/PBSA needs exactly one {heading} result section")
@@ -765,8 +767,13 @@ def _mmpbsa_conditions(directory: Path) -> dict:
     radii = "not recorded"
     topology = directory / "complex.parm7"
     if topology.is_file():
-        found = re.search(r"%FLAG RADIUS_SET\s*\n%FORMAT[^\n]*\n([^\n]*)", topology.read_text(errors="replace"))
-        radii = found.group(1).strip() if found else radii
+        text = topology.read_text(errors="replace")
+        block = {flag: re.search(rf"%FLAG {flag}\s*\n%FORMAT[^\n]*\n(.*?)(?=%FLAG|\Z)", text, re.S)
+                 for flag in ("RADIUS_SET", "RADII")}
+        if block["RADII"]:                       # the values decide; the name of the set may be the same
+            name = block["RADIUS_SET"].group(1).strip() if block["RADIUS_SET"] else "unnamed set"
+            values = hashlib.sha256(" ".join(block["RADII"].group(1).split()).encode()).hexdigest()
+            radii = f"{name} [{values[:12]}]"
     record = directory / "mmpbsa_inputs.json"
     processing = json.loads(record.read_text()).get("processing", "none") if record.is_file() else "not recorded"
     return {"radius_set": radii, "periodic_processing": processing}

@@ -358,6 +358,7 @@ def test_forced_prepare_failure_blocks_next_run_and_preserves_previous_outputs(t
     monkeypatch.setitem(__import__("sys").modules, "parmed", fake)
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setattr(topology, "_gmx_exec", lambda: "gmx")
+    monkeypatch.setattr(topology, "_grompp_before_ions", lambda cmd, cwd: topology._run(cmd, cwd=cwd))
     monkeypatch.setattr(topology, "_check_final_topology", lambda *a, **k: {"atoms": 1})
     monkeypatch.setattr(topology, "_read_restart", lambda path: types.SimpleNamespace(write=lambda name: None))
 

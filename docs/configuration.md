@@ -26,7 +26,7 @@ give `ligand_mask` in place of the chains: `mmpbsa: { ligand_mask: ":LIG" }`
 selects the ligand by its residue name, and everything else is the receptor.
 For mmCIF input, use the full chain IDs in `receptor_chains` and `ligand_chains`.
 Without any of these keys, the second chain is the ligand. mdflow stops if another molecule could be meant: in a dimer
-of equal chains, or if the second chain is a peptide and the complex holds a small molecule.
+of equal chains, or if the second chain is a peptide or a nucleic acid and the complex holds a small molecule.
 
 Two settings follow others if you leave them out: `mmpbsa.radii` follows `mmpbsa.igb` (`mbondi3` for 8, `mbondi2` for 2
 and 5, `mbondi` for 1, `bondi` for 7), and `mmpbsa.saltcon` follows `solvent.ion_concentration`.

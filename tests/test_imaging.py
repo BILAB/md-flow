@@ -159,3 +159,26 @@ def test_the_gate_does_not_see_the_image_as_drift(tmp_path: Path, shift) -> None
     u, _, v = np.linalg.svd(q.T @ p)
     r = v.T @ np.diag([1, 1, np.sign(np.linalg.det(v.T @ u.T))]) @ u.T
     assert value == pytest.approx(np.sqrt((((r @ q.T).T - p) ** 2).sum(1).mean()), abs=2e-3)
+
+
+def test_chains_far_apart_in_a_skewed_box(tmp_path: Path) -> None:
+    """Rounding along the axes picks another image than the nearest one here, and another one after
+    the box has shrunk."""
+    from mdflow.imaging import box_vectors, complex_edges, joined, nearest
+    rng = np.random.default_rng(5)
+    chain = np.cumsum(rng.normal(0, 0.8, (6, 3)), axis=0)
+    bonds = [(6 * m + i, 6 * m + i + 1) for m in range(2) for i in range(5)]
+    for direction in rng.normal(size=(40, 3)):
+        true = np.vstack([chain, chain + 15.0 * direction / np.linalg.norm(direction)])
+        old, new = (box_vectors([edge] * 3 + [60.0, 60.0, 90.0]) for edge in (44.0, 42.0))
+        moved = true.copy()
+        moved[6:] += rng.integers(-2, 3, 3) @ new
+        edges = complex_edges(true, old, bonds, range(12))
+        first = joined(true, old, edges)
+        second = joined(moved, new, edges, like=first)
+        assert np.allclose(first - first[0], true - true[0], atol=1e-9)
+        assert np.allclose(second - second[0], first - first[0], atol=1e-9)
+    cell = box_vectors([44.0] * 3 + [60.0, 60.0, 90.0])
+    images = np.array(list(itertools.product(range(-2, 3), repeat=3))) @ cell
+    for d in rng.uniform(-60, 60, (200, 3)):
+        assert np.linalg.norm(d + nearest(d, cell)) <= np.linalg.norm(d + images, axis=1).min() + 1e-9

@@ -284,26 +284,15 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
             )
         if not traj.is_file():
             raise FileNotFoundError(f"input.trajectory not found: {traj}")
-        # idempotent check: every requested decomp must have its DECOMP_*.dat,
-        # not just the canonical RESULTS_MMPBSA.dat (which a stale run from
-        # the pre-split implementation could have left behind alone).
+        # finished: an energy, and every requested decomposition
         e_mm = rundir / STAGE_DIRS["mmpbsa"]
-        decomp = cfg["mmpbsa"]["decomp"]
-        suffix_map = {2: "PER_RESIDUE", 4: "PAIRWISE"}
-        all_done = (e_mm / "RESULTS_MMPBSA.dat").exists() and all(
-            (e_mm / f"DECOMP_MMPBSA_{suffix_map.get(d, f'DECOMP{d}')}.dat").exists()
-            for d in decomp
-        )
         method = cfg["mmpbsa"].get("method", "gb")
-        header = "POISSON BOLTZMANN" if method == "pb" else "GENERALIZED BORN"
-        if all_done and not force and header not in (
-                e_mm / "RESULTS_MMPBSA.dat").read_text(errors="replace").upper():
-            raise RuntimeError(f"{e_mm} holds results of another method than mmpbsa.method: "
-                               f"{method}. To replace them run {redo_cmd('mmpbsa')}.")
+        all_done = mmpbsa.finished(e_mm, cfg)
         if all_done and not force:
+            if method not in mmpbsa.result_methods(e_mm):
+                raise RuntimeError(f"{e_mm} holds results of another method than mmpbsa.method: "
+                                   f"{method}. To replace them run {redo_cmd('mmpbsa')}.")
             changed = mmpbsa.changed_inputs(e_mm, mmpbsa.inputs_fingerprint(cfg, parm, traj))
-            if changed is None and mmpbsa.trajectory_info(traj)[1]:
-                changed = ["processing of the periodic trajectory"]     # no record: before molecules were made whole
             if changed:
                 raise RuntimeError(f"{e_mm} holds results made with other {', '.join(changed)} "
                                    f"than the current ones. To replace them run {redo_cmd('mmpbsa')}.")
@@ -333,7 +322,7 @@ def status(workdir: Path, cfg: Dict | None = None, rundir: Path | None = None) -
             # no equilibration by mdflow (input.start after it): no gate either
             out["gate"] = out[stage] if reason else (
                 json.loads(g.read_text())["passed"] if g.is_file() else None)
-    out["mmpbsa"] = (rundir / STAGE_DIRS["mmpbsa"] / "RESULTS_MMPBSA.dat").exists()
+    out["mmpbsa"] = bool(mmpbsa.result_methods(rundir / STAGE_DIRS["mmpbsa"]))
     return out
 
 

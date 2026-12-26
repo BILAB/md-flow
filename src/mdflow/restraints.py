@@ -169,6 +169,8 @@ def emit_disang(
         r = resolve_window(r, f"restraints.distance[{n}]")
         atoms = r["atoms"]
         iat = [_resolve_atom_index(parm, a, chains) for a in atoms]
+        if len(set(iat)) != len(iat):
+            raise ValueError(f"restraints.distance[{n}]: {atoms} names one atom of the topology twice")
         r1, r2, r3, r4, k = (r[key] for key in ("r1", "r2", "r3", "r4", "k"))
         comment = r.get("comment", " - ".join(atoms))
         lines.append(f"# {comment}")

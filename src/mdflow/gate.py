@@ -72,15 +72,15 @@ def ca_rmsd(parm: Path, ref: Path, rst: Path, n_solute: int, log: Path,
 
 def _write_whole(top, solute: List[int], files: Dict[Path, Path]) -> None:
     """Copies of the structures with the molecules of the solute whole and side by side. The two may
-    hold a chain in different periodic images, which is no drift. The contacts of the first structure
-    say which molecules belong together in both."""
+    hold a chain in different periodic images, which is no drift. The second is put into the images
+    that are closest to the arrangement of the first."""
     import numpy as np
 
     from .imaging import box_vectors, complex_edges, joined
     from .openmm_engine import write_ncrst
     from .topology import _read_restart
     bonds = [(b.atom1.idx, b.atom2.idx) for b in top.bonds]
-    edges = None
+    edges = first = None
     for source, target in files.items():
         state = _read_restart(source)
         if state.box is None or not solute:
@@ -89,7 +89,10 @@ def _write_whole(top, solute: List[int], files: Dict[Path, Path]) -> None:
         xyz, cell = np.asarray(state.coordinates, dtype=float).reshape(-1, 3), box_vectors(state.box)
         if edges is None:
             edges = complex_edges(xyz, cell, bonds, solute)
-        write_ncrst(str(target), joined(xyz, cell, edges), None, list(state.box), float(state.time or 0.0),
+            whole = first = joined(xyz, cell, edges)
+        else:
+            whole = joined(xyz, cell, edges, like=first)
+        write_ncrst(str(target), whole, None, list(state.box), float(state.time or 0.0),
                     "mdflow gate")
 
 

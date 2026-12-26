@@ -20,7 +20,7 @@ hpc: { site: local }     # or pbs / torque / slurm / uge / path to your own prof
 
 PDB の登録構造の多くのように、リガンドの鎖 ID がタンパク質と同じ場合は、鎖の代わりに `ligand_mask` を指定します。`mmpbsa: { ligand_mask: ":LIG" }` はリガンドを残基名で選択し、それ以外をすべて受容体とします。
 mmCIF 入力では、`receptor_chains` と `ligand_chains` に元の鎖 ID をそのまま指定します。
-どのキーも指定しない場合は、2 番目の鎖をリガンドとします。ほかの分子もリガンドになりうる場合、つまり同じ配列の二量体の場合と、2 番目の鎖がペプチドで、複合体に低分子も含まれる場合は停止します。
+どのキーも指定しない場合は、2 番目の鎖をリガンドとします。ほかの分子もリガンドになりうる場合、つまり同じ配列の二量体の場合と、2 番目の鎖がペプチドか核酸で、複合体に低分子も含まれる場合は停止します。
 
 次の 2 つの設定は、省略すると別の設定に従います。`mmpbsa.radii` は `mmpbsa.igb` に従い（8 は `mbondi3`、2 と 5 は `mbondi2`、1 は `mbondi`、7 は `bondi`）、`mmpbsa.saltcon` は `solvent.ion_concentration` に従います。
 

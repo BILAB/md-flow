@@ -63,14 +63,42 @@ def inputs_fingerprint(cfg: Dict, parm: Path, traj: Path) -> Dict:
     return out
 
 
-def changed_inputs(e_mm: Path, fingerprint: Dict) -> List[str] | None:
-    """Names of the inputs that differ from those the results in `e_mm` were made
-    with; None when no record exists (results written before it was kept)."""
+def changed_inputs(e_mm: Path, fingerprint: Dict) -> List[str]:
+    """Names of the inputs that differ from those the results in `e_mm` were made with. Results without
+    a record, written before it was kept, are only checked for the processing of periodic frames."""
     record = Path(e_mm) / _INPUTS_RECORD
-    if not record.is_file():
-        return None
-    old = json.loads(record.read_text())
+    old = json.loads(record.read_text()) if record.is_file() else {k: v for k, v in fingerprint.items() if k != "processing"}
+    if "processing" in fingerprint and "processing" not in old and _repaired_frames(e_mm):
+        old["processing"] = PERIODIC_PROCESSING
     return [k for k in fingerprint if old.get(k) != fingerprint[k]]
+
+
+def _repaired_frames(e_mm: Path) -> bool:
+    """Whether the cpptraj input that a run left behind is the present one: mdflow 0.1.0 repaired the
+    frames, but did not record it."""
+    script = Path(e_mm) / "mmpbsa_image.in"
+    lines = script.read_text().splitlines() if script.is_file() else []
+    wanted = imaging_commands()
+    return any(lines[i:i + len(wanted)] == wanted for i in range(len(lines)))
+
+
+def finished(e_mm: Path, cfg: Dict) -> bool:
+    """Whether `e_mm` holds a binding energy and every requested decomposition. A result of another
+    model than mmpbsa.method counts, so that the caller can refuse it."""
+    names = [f"DECOMP_MMPBSA_{_DECOMP_SUFFIX.get(d, f'DECOMP{d}')}.dat" for d in cfg["mmpbsa"]["decomp"]]
+    return bool(result_methods(e_mm)) and all((Path(e_mm) / n).is_file() for n in names)
+
+
+def result_methods(e_mm: Path) -> List[str]:
+    """The models (gb, pb) for which RESULTS_MMPBSA.dat holds a binding energy."""
+    out = []
+    for method in ("gb", "pb"):
+        try:
+            parse_mmpbsa(Path(e_mm) / "RESULTS_MMPBSA.dat", method)
+        except (OSError, AnalysisError):
+            continue
+        out.append(method)
+    return out
 
 
 def _mpi_problem() -> str | None:
