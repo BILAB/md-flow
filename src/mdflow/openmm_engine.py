@@ -38,6 +38,7 @@ import numpy as np
 from . import __version__
 from .amber_input import (MdIn, dumpfreq, parse_disang, read_mdin, temp0_schedule,
                           unsupported_wt)
+from .imaging import box_vectors, complex_edges, joined
 
 KCAL = 4.184                       # kJ per kcal
 ANG = 0.1                          # nm per Angstrom
@@ -387,9 +388,7 @@ def run(args) -> None:
 
     system = build_system(prmtop, mdin, args.ewald_tol)
     if start.box is not None:
-        from parmed.geometry import box_lengths_and_angles_to_vectors
-        vecs = box_lengths_and_angles_to_vectors(*start.box)
-        system.setDefaultPeriodicBoxVectors(*vecs)
+        system.setDefaultPeriodicBoxVectors(*(box_vectors(start.box) * ANG).tolist())
     else:
         raise ValueError(f"{args.c} has no box; the OpenMM engine needs a periodic system")
 
@@ -397,7 +396,15 @@ def run(args) -> None:
     if int(mdin.get("ntr", 0)) == 1:
         if not args.ref:
             raise ValueError("ntr=1 needs -ref (reference coordinates)")
-        ref = np.asarray(_read_rst7(args.ref).coordinates, dtype=float).reshape(-1, 3)
+        reference = _read_rst7(args.ref)
+        ref = np.asarray(reference.coordinates, dtype=float).reshape(-1, 3)
+        # The nearest image of a reference position follows the box. Between chains that the file
+        # holds in different images, that would change their distance.
+        cell = box_vectors(reference.box if reference.box is not None else start.box)
+        selected = _mask_indices(structure, str(mdin.get("restraintmask", "")))
+        if selected:
+            ref = joined(ref, cell, complex_edges(
+                ref, cell, [(b.atom1.idx, b.atom2.idx) for b in structure.bonds], selected))
         n_posres = add_positional_restraints(system, structure, mdin, ref)
     nmr = []
     if int(mdin.get("nmropt", 0)) >= 1 and "DISANG" in mdin.files:

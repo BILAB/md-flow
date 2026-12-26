@@ -103,6 +103,19 @@ def final_restart(cfg: Dict, rundir: Path, stage: str) -> Path | None:
     return d / f"{stems[-1]}.rst7" if completed_prefix(d, stems) == len(stems) else None
 
 
+def _other_stage_count(cfg: Dict, d: Path, stage: str) -> str:
+    """A hint for an equilibration that finished with another number of stages, as the seven NPT
+    stages of earlier versions."""
+    if stage != "equilibrate":
+        return ""
+    stems = eq_stems(cfg)
+    done = completed_prefix(d, stems)
+    if done < 2 or any(d.glob(f"{stems[done]}.*")):
+        return ""
+    return (f" It holds {done} finished stages, and system.yaml asks for {len(stems)}. If the equilibration was "
+            f"complete, give the md.equilibrate.npt_steps and restraint_weights it ran with ({done - 1} NPT stages)")
+
+
 def run_pipeline(cfg: Dict, workdir: Path, from_stage: str = "prepare",
                  to_stage: str = "mmpbsa", force: bool = False,
                  rundir: Path | None = None) -> Dict:
@@ -236,6 +249,8 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
             new_vel = imported and stage == entry and topology.draws_velocities(cfg, rst, stage)
             track.begin(stage)
             prev = runners[stage](prev, new_vel)
+            if imported and stage == entry:
+                track.velocities(stage, new_vel)
             results[stage] = str(prev)
             track.end(stage, prev)
             continue
@@ -248,7 +263,8 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
         if fin is None:
             raise RuntimeError(
                 f"--from {from_stage} needs a finished {stage} in "
-                f"{rundir / STAGE_DIRS[stage]}; run that stage first or start earlier.")
+                f"{rundir / STAGE_DIRS[stage]}; run that stage first or start earlier."
+                + _other_stage_count(cfg, d, stage))
         stems = {"minimize": ["min1", "min2"], "equilibrate": eq_stems(cfg),
                  "rest_pr": rest_pr_stems(cfg), "pre_pr": pre_pr_stems(cfg),
                  "production": prod_stems(cfg)}[stage]
@@ -268,23 +284,14 @@ def _run_pipeline(cfg: Dict, workdir: Path, from_stage: str, to_stage: str, forc
             )
         if not traj.is_file():
             raise FileNotFoundError(f"input.trajectory not found: {traj}")
-        # idempotent check: every requested decomp must have its DECOMP_*.dat,
-        # not just the canonical RESULTS_MMPBSA.dat (which a stale run from
-        # the pre-split implementation could have left behind alone).
+        # finished: an energy, and every requested decomposition
         e_mm = rundir / STAGE_DIRS["mmpbsa"]
-        decomp = cfg["mmpbsa"]["decomp"]
-        suffix_map = {2: "PER_RESIDUE", 4: "PAIRWISE"}
-        all_done = (e_mm / "RESULTS_MMPBSA.dat").exists() and all(
-            (e_mm / f"DECOMP_MMPBSA_{suffix_map.get(d, f'DECOMP{d}')}.dat").exists()
-            for d in decomp
-        )
         method = cfg["mmpbsa"].get("method", "gb")
-        header = "POISSON BOLTZMANN" if method == "pb" else "GENERALIZED BORN"
-        if all_done and not force and header not in (
-                e_mm / "RESULTS_MMPBSA.dat").read_text(errors="replace").upper():
-            raise RuntimeError(f"{e_mm} holds results of another method than mmpbsa.method: "
-                               f"{method}. To replace them run {redo_cmd('mmpbsa')}.")
+        all_done = mmpbsa.finished(e_mm, cfg)
         if all_done and not force:
+            if method not in mmpbsa.result_methods(e_mm):
+                raise RuntimeError(f"{e_mm} holds results of another method than mmpbsa.method: "
+                                   f"{method}. To replace them run {redo_cmd('mmpbsa')}.")
             changed = mmpbsa.changed_inputs(e_mm, mmpbsa.inputs_fingerprint(cfg, parm, traj))
             if changed:
                 raise RuntimeError(f"{e_mm} holds results made with other {', '.join(changed)} "
@@ -315,7 +322,7 @@ def status(workdir: Path, cfg: Dict | None = None, rundir: Path | None = None) -
             # no equilibration by mdflow (input.start after it): no gate either
             out["gate"] = out[stage] if reason else (
                 json.loads(g.read_text())["passed"] if g.is_file() else None)
-    out["mmpbsa"] = (rundir / STAGE_DIRS["mmpbsa"] / "RESULTS_MMPBSA.dat").exists()
+    out["mmpbsa"] = bool(mmpbsa.result_methods(rundir / STAGE_DIRS["mmpbsa"]))
     return out
 
 

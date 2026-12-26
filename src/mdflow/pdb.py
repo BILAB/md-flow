@@ -609,6 +609,8 @@ def derive_mmpbsa_masks(
         raise ValueError(
             "Cannot derive receptor mask: `receptor_chains` is empty."
         )
+    if not ligand_chains:
+        _refuse_unclear_ligand(residues, rc, lc[0])
     unknown = [c for c in rc + lc if c not in counts]
     if unknown:
         raise ValueError(f"mmpbsa chain(s) {unknown} not among the solute chains {chain_ids} "
@@ -653,6 +655,28 @@ def derive_mmpbsa_masks(
     if topology is not None:
         masks["kept"] = _kept_solvent_like(topology, stripped)
     return masks
+
+
+def _refuse_unclear_ligand(residues, receptor: List[str], ligand: str) -> None:
+    """The second chain is taken as the ligand only if nothing else could be meant. In a dimer with a
+    substrate, it would give the energy between the subunits."""
+    names, polymer, others = {}, set(), []
+    for r in residues:
+        names.setdefault(r["chain"], []).append(r["name"])
+        if {"N", "CA", "C"} <= set(r["atoms"]) or {"C1'", "C3'", "C4'"} <= set(r["atoms"]):
+            polymer.add(r["chain"])
+        elif len(r["atoms"]) > 1:
+            others.append(f"{r['name']} ({r['chain']}:{r['number']})")
+    why = ""
+    if ligand in receptor:
+        why = f"chain {ligand} is the receptor"
+    elif any(names[c] == names[ligand] for c in receptor):
+        why = f"chains {receptor[0]} and {ligand} have the same sequence"
+    elif ligand in polymer and others:
+        why = f"chain {ligand} is a polymer, and the complex also holds {', '.join(others[:5])}"
+    if why:
+        raise ValueError(f"mmpbsa: which molecule is the ligand? {why}. Set mmpbsa.ligand_mask (e.g. ':LIG'), or "
+                         "mmpbsa.receptor_chains and mmpbsa.ligand_chains")
 
 
 def _kept_solvent_like(topology, stripped) -> List[str]:

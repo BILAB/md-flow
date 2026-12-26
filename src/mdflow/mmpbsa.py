@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from . import render, pdb as pdblib
-from .analysis import _nc, imaging_commands, load_topology, run_cpptraj, trajectory_has_box
+from .analysis import AnalysisError, _nc, imaging_commands, load_topology, parse_mmpbsa, run_cpptraj, trajectory_has_box
 from .config import is_set
 
 
@@ -30,6 +30,9 @@ def _run(cmd: List[str], cwd: Path) -> None:
 
 
 _INPUTS_RECORD = "mmpbsa_inputs.json"
+# How frames of a periodic trajectory are prepared. A change of the method changes this text, so
+# that results of the former method are not taken for current ones.
+PERIODIC_PROCESSING = "bonds repaired, molecules imaged around the complex"
 
 
 def strip_mask(cfg: Dict, parm: Path) -> str:
@@ -53,18 +56,49 @@ def inputs_fingerprint(cfg: Dict, parm: Path, traj: Path) -> Dict:
     # an unset ligand_mask stays out, so that results made before the key existed still match
     settings = {k: v for k, v in cfg["mmpbsa"].items() if not (k == "ligand_mask" and v is None)}
     settings["strip_mask"] = strip_mask(cfg, parm)
-    return {"mmpbsa": json.loads(json.dumps(settings, sort_keys=True, default=str)),
-            "parm7": stat(parm), "trajectory": [Path(traj).name, *stat(traj)]}
+    out = {"mmpbsa": json.loads(json.dumps(settings, sort_keys=True, default=str)),
+           "parm7": stat(parm), "trajectory": [Path(traj).name, *stat(traj)]}
+    if Path(traj).is_file() and trajectory_info(traj)[1]:
+        out["processing"] = PERIODIC_PROCESSING
+    return out
 
 
-def changed_inputs(e_mm: Path, fingerprint: Dict) -> List[str] | None:
-    """Names of the inputs that differ from those the results in `e_mm` were made
-    with; None when no record exists (results written before it was kept)."""
+def changed_inputs(e_mm: Path, fingerprint: Dict) -> List[str]:
+    """Names of the inputs that differ from those the results in `e_mm` were made with. Results without
+    a record, written before it was kept, are only checked for the processing of periodic frames."""
     record = Path(e_mm) / _INPUTS_RECORD
-    if not record.is_file():
-        return None
-    old = json.loads(record.read_text())
+    old = json.loads(record.read_text()) if record.is_file() else {k: v for k, v in fingerprint.items() if k != "processing"}
+    if "processing" in fingerprint and "processing" not in old and _repaired_frames(e_mm):
+        old["processing"] = PERIODIC_PROCESSING
     return [k for k in fingerprint if old.get(k) != fingerprint[k]]
+
+
+def _repaired_frames(e_mm: Path) -> bool:
+    """Whether the cpptraj input that a run left behind is the present one: mdflow 0.1.0 repaired the
+    frames, but did not record it."""
+    script = Path(e_mm) / "mmpbsa_image.in"
+    lines = script.read_text().splitlines() if script.is_file() else []
+    wanted = imaging_commands()
+    return any(lines[i:i + len(wanted)] == wanted for i in range(len(lines)))
+
+
+def finished(e_mm: Path, cfg: Dict) -> bool:
+    """Whether `e_mm` holds a binding energy and every requested decomposition. A result of another
+    model than mmpbsa.method counts, so that the caller can refuse it."""
+    names = [f"DECOMP_MMPBSA_{_DECOMP_SUFFIX.get(d, f'DECOMP{d}')}.dat" for d in cfg["mmpbsa"]["decomp"]]
+    return bool(result_methods(e_mm)) and all((Path(e_mm) / n).is_file() for n in names)
+
+
+def result_methods(e_mm: Path) -> List[str]:
+    """The models (gb, pb) for which RESULTS_MMPBSA.dat holds a binding energy."""
+    out = []
+    for method in ("gb", "pb"):
+        try:
+            parse_mmpbsa(Path(e_mm) / "RESULTS_MMPBSA.dat", method)
+        except (OSError, AnalysisError):
+            continue
+        out.append(method)
+    return out
 
 
 def _mpi_problem() -> str | None:
@@ -81,7 +115,7 @@ def _mpi_problem() -> str | None:
                               capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return "mpirun did not start"
-    if "ranks 2" not in proc.stdout:
+    if proc.returncode or "ranks 2" not in proc.stdout.split("\n"):
         return "mpi4py is missing or belongs to another MPI than mpirun"
     return None
 
@@ -147,10 +181,11 @@ def _run_mmpbsa_py(cmd: List[str], e_mm: Path, method: str) -> None:
         raise RuntimeError(f"sander has no surface parameters for the atom type(s) {', '.join(bad)}, which the "
                            f"GB energy decomposition needs. In system.yaml set mmpbsa.decomp: [] for the binding "
                            f"energy without a decomposition, or mmpbsa.method: pb") from exc
-    header = "POISSON BOLTZMANN" if method == "pb" else "GENERALIZED BORN"
     results = e_mm / cmd[cmd.index("-o") + 1]
-    if header not in results.read_text(errors="replace").upper():
-        raise RuntimeError(f"{results} has no '{header}' section although mmpbsa.method is {method}")
+    try:
+        parse_mmpbsa(results, method)
+    except (OSError, AnalysisError) as exc:
+        raise RuntimeError(f"{results} holds no binding energy of the {method} model: {exc}") from exc
 
 
 def run_mmpbsa(cfg: Dict, workdir: Path, parm: Path, traj: Path,

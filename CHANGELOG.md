@@ -4,6 +4,44 @@ All notable changes to this project will be documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **mdflow writes out what it decides, and stops where it had to guess.**
+  - A distance restraint without `r4` gets `r3` + 3 Å if `r3` is above 5 Å. It got 8 Å, which removed the outer wall at
+    `r3: 8` and pushed the atoms apart above that.
+  - An angle restraint needs `r2`, `r3` and `k`. The former default, 85–135°, suited no in-line attack.
+  - Windows out of order, or without a force outside them, are refused.
+  - MM/PBSA without a chosen ligand stops in a dimer of equal chains, and if the second chain is a peptide or a nucleic
+    acid and the complex holds a small molecule. It gave the energy between the subunits.
+  - `prepare` stops if two SG atoms are closer than 2.5 Å and no disulfide is declared. It cut such bonds.
+  - `mmpbsa.radii` follows `mmpbsa.igb`, and `mmpbsa.saltcon` follows `solvent.ion_concentration`, if they are not set.
+    Radii of another GB model, and ff19SB with a water other than OPC, give a warning.
+- `new_velocities` moves from `a_top/prepare_summary.json` to the `velocities` event in `repNN/run.log`, which the run
+  that used them writes.
+- `restraint_weights` written for the seven NPT stages of md-flow load again.
+- A UGE profile may request its GPUs in `uge_resources`.
+
+### Fixed: results that can differ
+
+- **OpenMM pulled the chains of a complex apart** if the starting coordinates held them on two sides of the box. In a
+  test of 14 ps, the distance of two peptides changed by −1.7 Å; it now stays within 0.1 Å. Systems that `prepare`
+  built were not affected.
+- **MM/PBSA results from before the repair of periodic molecules were reused** on a resume. They are refused now;
+  results of mdflow 0.1.0 are kept.
+- Averages over replicas keep MM/PBSA results with other atomic radii apart.
+- The equilibration gate no longer takes a chain in another periodic image for drift.
+
+### Fixed: runs that stopped or passed wrongly
+
+- MM/PBSA counts as finished only with a binding energy in its result, not with a heading alone.
+- The same trajectory under two names is found by its coordinates, also with another title or time origin.
+- `prepare` passes on every GROMACS warning except the one about the net charge, which it is about to neutralize.
+- OpenMM accepts rhombic dodecahedra and octahedra with exact angles.
+- The analysis reads MM/PBSA results of GBNSR6 (`igb: 66`).
+- The job script checks for cpptraj before MM/PBSA, and the MPI check for a failed start.
+
 ## [0.1.0] — 2026-12-24
 
 First release under the name `mdflow`. It continues md-flow, whose releases 0.2.0

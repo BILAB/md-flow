@@ -267,7 +267,12 @@ def test_velocities_are_read_or_drawn_at_the_start_stage(tmp_path: Path, monkeyp
             (workdir / name).write_bytes((tmp_path / name).read_bytes())
         cfg = _config(workdir, yaml)
         pipeline.run_replicas(cfg, workdir, to_stage="production")
-        return json.loads((workdir / "a_top" / "prepare_summary.json").read_text())["coordinates"]
+        return drawn(workdir)
+
+    def drawn(workdir: Path) -> list:
+        """What each replica did with the velocities, from its own log."""
+        return [[json.loads(line)["source"] for line in log.read_text().splitlines() if '"velocities"' in line]
+                for log in sorted(workdir.glob("rep*/run.log"))]
 
     def cntrl(workdir: Path, stage_dir: str, stem: str) -> str:
         return (workdir / "rep01" / stage_dir / f"{stem}.in").read_text()
@@ -282,18 +287,18 @@ def test_velocities_are_read_or_drawn_at_the_start_stage(tmp_path: Path, monkeyp
         run(text % ("[moving.rst7, moving.rst7, moving.rst7]", "production", "") + md, tmp_path / "listed")
     assert not (tmp_path / "listed" / "a_top" / "complex.parm7").exists()
     info = run(text % ("[still.rst7, still.rst7, still.rst7]", "production", "") + md, tmp_path / "listed_still")
-    assert [v["new_velocities"] for v in info.values()] == [True]
+    assert info == [["drawn"]] * len(info) and info
 
     # replicas: 1 continues the run
     info = run("replicas: 1\n" + text % ("moving.rst7", "production", "") + md, tmp_path / "one")
-    assert [v["new_velocities"] for v in info.values()] == [False]
+    assert info == [["input.rst7"]]
     first = cntrl(tmp_path / "one", "f_pr", "md1")
     assert "irest=1, ntx=5," in first and "tempi" not in first
     assert "  ntt=3, gamma_ln=2.0, temp0=300.0,\n" in first        # the line as it was rendered before
 
     # coordinates only: every replica draws its own velocities, in the first segment alone
     info = run(text % ("moving.rst7", "production", ", coordinates_only: true") + md, tmp_path / "drawn")
-    assert [v["new_velocities"] for v in info.values()] == [True]
+    assert info == [["drawn"]] * len(info) and info
     first, second = (cntrl(tmp_path / "drawn", "f_pr", stem) for stem in ("md1", "md2"))
     assert "irest=0, ntx=1," in first and "tempi=300.0, temp0=300.0," in first
     assert "irest=1, ntx=5," in second and "tempi" not in second
@@ -301,7 +306,7 @@ def test_velocities_are_read_or_drawn_at_the_start_stage(tmp_path: Path, monkeyp
 
     # a file without velocities needs no option
     info = run(text % ("still.rst7", "rest_pr", "") + md + RESTRAINT, tmp_path / "still")
-    assert [v["new_velocities"] for v in info.values()] == [True]
+    assert info == [["drawn"]] * len(info) and info
     assert "irest=0, ntx=1," in cntrl(tmp_path / "still", "d_rest_pr", "md1")
     for stage_dir, stem in (("d_rest_pr", "md2"), ("e_pre_pr", "md1"), ("f_pr", "md1")):
         later = cntrl(tmp_path / "still", stage_dir, stem)
@@ -411,7 +416,8 @@ def test_submit_script_asks_only_for_the_tools_of_the_stages_that_run(tmp_path: 
     assert "tleap not on PATH" not in imported and "pmemd.cuda" in imported
     analysis_only = render_submit_script(*args, build=False, skip=(
         "minimize", "equilibrate", "rest_pr", "pre_pr", "production"))
-    assert "pmemd.cuda" not in analysis_only and "cpptraj not on PATH" not in analysis_only
+    assert "pmemd.cuda" not in analysis_only and "gmx not on PATH" not in analysis_only
+    assert "cpptraj not on PATH" in analysis_only
     assert "ante-MMPBSA.py not on PATH" in analysis_only
 
 
@@ -459,7 +465,7 @@ def test_mcp_server_answers_over_stdio(tmp_path: Path) -> None:
     assert {t.name for t in listed.tools} >= {"status", "prepare", "run", "render_submit_script"}
     text = script.content[0].text
     assert "ante-MMPBSA.py not on PATH" in text
-    assert "tleap not on PATH" not in text and "cpptraj not on PATH" not in text
+    assert "tleap not on PATH" not in text and "cpptraj not on PATH" in text
     assert "config_path" in wrong.content[0].text
     errors = [getattr(r, "isError", getattr(r, "is_error", None)) for r in (script, wrong)]
     assert errors == [False, True]

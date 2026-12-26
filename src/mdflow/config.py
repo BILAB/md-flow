@@ -353,6 +353,29 @@ def _check_input(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> N
                     f"does not carry; write 'RESIDUE@ATOM' with the residue index of the topology")
 
 
+def _pair_mmpbsa_settings(cfg: Dict[str, Any], user_cfg: Dict[str, Any], path: Path) -> None:
+    """Settings that belong together: a GB model with its radii, and the salt of the box with
+    that of the implicit solvent. One that is left out follows the other; a mismatch is reported."""
+    mb, written = cfg["mmpbsa"], user_cfg.get("mmpbsa") or {}
+    paired = defaults.GB_RADII.get(mb["igb"])
+    if mb["method"] == "gb":
+        if mb["igb"] not in defaults.GB_RADII:
+            raise ValueError(f"{path}: mmpbsa.igb must be one of {', '.join(map(str, defaults.GB_RADII))}, "
+                             f"got {mb['igb']}")
+        if written.get("radii") is None:
+            mb["radii"] = paired or mb["radii"]
+        elif paired and mb["radii"] != paired:
+            print(f"[mdflow] Warning: mmpbsa.igb: {mb['igb']} was parameterized with {paired} radii, "
+                  f"not {mb['radii']}", file=sys.stderr)
+    salt = (user_cfg.get("solvent") or {}).get("ion_concentration")
+    if salt is not None and written.get("saltcon") is None:
+        mb["saltcon"] = salt
+    ff = cfg["forcefield"]
+    if ff["protein"] == "ff19SB" and ff["water"] != "opc" and not cfg["input"]["parm7"]:
+        print(f"[mdflow] Warning: ff19SB was developed with OPC water, not {ff['water']}. For TIP3P use ff14SB",
+              file=sys.stderr)
+
+
 def input_files(cfg: Dict[str, Any], key: str) -> list:
     """Absolute paths of input.<key> (parm7, rst7 or trajectory); [] when unset."""
     value = cfg["input"].get(key)
@@ -380,6 +403,20 @@ def load_config(path: str | Path) -> Dict[str, Any]:
     if cfg["replicas"] < 1:
         raise ValueError(f"{path}: replicas must be a positive integer")
     _check_input(cfg, user_cfg, path)
+    from .restraints import resolve_window
+    cfg["restraints"]["distance"] = [resolve_window(r, f"{path}: restraints.distance[{i}]")
+                                     for i, r in enumerate(cfg["restraints"]["distance"] or [])]
+    _pair_mmpbsa_settings(cfg, user_cfg, path)
+    eq, own = cfg["md"]["equilibrate"], (user_cfg.get("md") or {}).get("equilibrate") or {}
+    weights = list(eq["restraint_weights"])
+    if own.get("npt_steps") is None and len(weights) == len(eq["npt_steps"]):
+        # written for the seven NPT stages of earlier versions; the first of them is now two stages
+        eq["restraint_weights"] = weights = [*weights[:2], *weights[1:]]
+        print(f"[mdflow] md.equilibrate.restraint_weights: the first NPT stage is split in two, "
+              f"so its weight {weights[1]} is used for both", file=sys.stderr)
+    if len(weights) != 1 + len(eq["npt_steps"]):
+        raise ValueError(f"{path}: md.equilibrate.restraint_weights ({len(weights)}) must have one value for NVT "
+                         f"and one for each of the {len(eq['npt_steps'])} npt_steps")
     omm = cfg["md"]["openmm"]
     for key, value, allowed in (("md.engine", cfg["md"]["engine"], ("pmemd", "sander", "openmm")),
                                 ("md.openmm.platform", omm["platform"],

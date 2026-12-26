@@ -6,7 +6,7 @@
 
 ## ステージと出力ディレクトリ
 
-<img src="figures/stages.ja.svg" alt="ステージは prepare（a_top）、minimize（b_min）、equilibrate（c_eq、1 ns）、rest_pr（d_rest_pr、50 ns）、pre_pr（e_pre_pr、約 10 ns）、production（f_pr、200 ns）、mmpbsa（g_mmpbsa）の順に実行される。溶質の重原子への位置拘束は equilibrate でのみかかり、その強さは 10 から 0.1 kcal/mol/Å² まで段階的に下がる。100 K から 300 K へ昇温する NVT で 10、続く 7 段の NPT で 10、5、2、1、0.5、0.2、0.1。system.yaml で設定した距離と角度の拘束は、minimize、equilibrate、rest_pr では最大強度でかかり、pre_pr では 1、0.5、0.2、0.1、0.05、0.02、0.01 の係数が掛かり、production ではかからない。平衡化の判定（gate）は equilibrate の後に行われる。rest_pr と pre_pr は拘束を設定した場合のみ実行される。">
+<img src="figures/stages.ja.svg" alt="ステージは prepare（a_top）、minimize（b_min）、equilibrate（c_eq、1 ns）、rest_pr（d_rest_pr、50 ns）、pre_pr（e_pre_pr、約 10 ns）、production（f_pr、200 ns）、mmpbsa（g_mmpbsa）の順に実行される。溶質の重原子への位置拘束は equilibrate でのみかかり、その強さは 10 から 0.1 kcal/mol/Å² まで段階的に下がる。100 K から 300 K へ昇温する NVT で 10、続く 8 段の NPT で 10、10、5、2、1、0.5、0.2、0.1。system.yaml で設定した距離と角度の拘束は、minimize、equilibrate、rest_pr では最大強度でかかり、pre_pr では 1、0.5、0.2、0.1、0.05、0.02、0.01 の係数が掛かり、production ではかからない。平衡化の判定（gate）は equilibrate の後に行われる。rest_pr と pre_pr は拘束を設定した場合のみ実行される。">
 
 ```
 mysys/

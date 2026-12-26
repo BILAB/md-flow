@@ -7,7 +7,7 @@ for each replica, each stage in its own directory.
 
 ## stages and output directories
 
-<img src="figures/stages.svg" alt="The stages run in the order prepare (a_top), minimize (b_min), equilibrate (c_eq, 1 ns), rest_pr (d_rest_pr, 50 ns), pre_pr (e_pre_pr, about 10 ns), production (f_pr, 200 ns) and mmpbsa (g_mmpbsa). Positional restraints on the solute heavy atoms act during equilibrate only, and their force constant steps down from 10 to 0.1 kcal/mol/Å²: 10 in the NVT heating from 100 to 300 K, then 10, 5, 2, 1, 0.5, 0.2 and 0.1 in seven NPT steps. The distance and angle restraints set in system.yaml are at full strength in minimize, equilibrate and rest_pr, are scaled by 1, 0.5, 0.2, 0.1, 0.05, 0.02 and 0.01 in pre_pr, and are off in production. The equilibration gate is checked after equilibrate. rest_pr and pre_pr run only when restraints are set.">
+<img src="figures/stages.svg" alt="The stages run in the order prepare (a_top), minimize (b_min), equilibrate (c_eq, 1 ns), rest_pr (d_rest_pr, 50 ns), pre_pr (e_pre_pr, about 10 ns), production (f_pr, 200 ns) and mmpbsa (g_mmpbsa). Positional restraints on the solute heavy atoms act during equilibrate only, and their force constant steps down from 10 to 0.1 kcal/mol/Å²: 10 in the NVT heating from 100 to 300 K, then 10, 10, 5, 2, 1, 0.5, 0.2 and 0.1 in eight NPT stages. The distance and angle restraints set in system.yaml are at full strength in minimize, equilibrate and rest_pr, are scaled by 1, 0.5, 0.2, 0.1, 0.05, 0.02 and 0.01 in pre_pr, and are off in production. The equilibration gate is checked after equilibrate. rest_pr and pre_pr run only when restraints are set.">
 
 ```
 mysys/

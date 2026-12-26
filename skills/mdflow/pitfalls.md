@@ -15,11 +15,13 @@ temperature, auditing or resuming a stage, or analysing with cpptraj.
   the box to the atoms and removes the water that then overlaps at the faces
   (about 0.91 g/cm³), and the first NPT stage is only 10 ps long. With
   `cut: 10`, pmemd divides each box edge into cells of at least 11 Å when a run
-  starts, and stops when a cell becomes smaller than 10.5 Å (76 runs with AMBER
-  24). A shrinkage below 4.5 % in one run is therefore safe for every box size.
+  starts, and stops when a cell becomes too narrow. In 76 runs with AMBER 24, the
+  10 that stopped had cells of 10.53–10.69 Å in the last saved frame, after the
+  box had shrunk by 4.3–8.5 %; the 66 that finished kept at least 10.54 Å. How
+  much a box may shrink therefore depends on its edges.
   Running the same command again usually stops at the same place. For a build made elsewhere that
-  starts below about 0.9 g/cm³, run `setBox mol centers` after `solvateBox`, or
-  split the first NPT stage further with `md.equilibrate.npt_steps`.
+  starts below about 0.9 g/cm³, split the first NPT stage further with
+  `md.equilibrate.npt_steps`: each new run divides the box again.
 - **pmemd.MPI does not start** → the `mpirun` first on PATH (a conda Hydra build)
   is not the MPI that pmemd.MPI was linked against → put the matching MPI first on
   PATH and check `which mpirun`.

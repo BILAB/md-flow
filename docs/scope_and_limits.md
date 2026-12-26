@@ -64,7 +64,8 @@ What can still stop or mislead a run, and what to do about it.
 - **Disulfides are bonded only when the input declares them** (PDB `SSBOND`, mmCIF
   `struct_conn` `disulf`): `prepare` renames those Cys to `CYX`, writes a tleap `bond` for
   each pair and stops unless the final topology has exactly that many S–S bonds, each at
-  most 2.5 Å. An undeclared disulfide stays two free Cys. Other inter-residue bonds
+  most 2.5 Å. Two SG atoms closer than 2.5 Å without a record stop
+  `prepare`. Other inter-residue bonds
   (PDB `LINK`, mmCIF `covale`, inter-residue `CONECT`) are rejected: use a separately
   prepared, bond-validated AMBER topology for those inputs and give it as
   `input.parm7`. A metal LINK must be resolved explicitly; an mmCIF

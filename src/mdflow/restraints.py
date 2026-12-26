@@ -24,8 +24,48 @@ Output is a `disang.rst` block:
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Dict, List
+
+
+def resolve_window(entry: Dict, where: str = "restraint") -> Dict:
+    """The entry with every number written out: r1..r4 and k.
+
+    A distance may leave out any of them. An angle needs r2, r3 and k, because no window suits
+    every angle. The walls must exist: with r4 = r3 the force beyond r3 is zero, and with r4 < r3
+    it points away from the window.
+    """
+    atoms = entry.get("atoms")
+    if not atoms or len(atoms) not in (2, 3):
+        raise ValueError(f"{where}: restraint needs 2 atoms (distance) or 3 atoms (angle): {entry}")
+    if len({str(a).strip() for a in atoms}) != len(atoms):
+        raise ValueError(f"{where}: the same atom is listed twice: {atoms}")
+    given = {k: entry[k] for k in ("r1", "r2", "r3", "r4", "k") if entry.get(k) is not None}
+    if len(atoms) == 2:
+        upper = given.get("r3", 3.2)
+        values = {"r1": 0.0, "r2": 0.5, "r3": 3.2, "r4": 8.0 if upper <= 5.0 else upper + 3.0, "k": 2.0}
+    else:
+        missing = [k for k in ("r2", "r3", "k") if k not in given]
+        if missing:
+            raise ValueError(f"{where}: an angle restraint needs {', '.join(missing)} (r1..r4 in degrees, k in "
+                             "kcal/mol/rad^2), e.g. r2: 150, r3: 180, k: 100 for an in-line attack")
+        values = {"r1": 0.0, "r4": 180.0}
+    values.update(given)
+    r1, r2, r3, r4, k = (values[x] for x in ("r1", "r2", "r3", "r4", "k"))
+    if not all(math.isfinite(v) for v in (r1, r2, r3, r4, k)):
+        raise ValueError(f"{where}: r1..r4 and k must be finite numbers")
+    if not 0 <= r1 <= r2 <= r3 <= r4:
+        raise ValueError(f"{where}: needs 0 <= r1 <= r2 <= r3 <= r4, got {r1}, {r2}, {r3}, {r4}")
+    if k <= 0:
+        raise ValueError(f"{where}: k must be positive, got {k}")
+    if len(atoms) == 3 and r4 > 180:
+        raise ValueError(f"{where}: an angle has no value above 180 degrees, got r4 = {r4}")
+    if r3 == r4 and not (len(atoms) == 3 and r3 == 180):
+        raise ValueError(f"{where}: r3 = r4 = {r3} leaves no force above r3; give a larger r4")
+    if r1 == r2 and r2 > 0:
+        raise ValueError(f"{where}: r1 = r2 = {r2} leaves no force below r2; give a smaller r1")
+    return {**entry, **values}
 
 
 def _resolve_atom_index(parm, selector: str, chains: Dict[int, str] | None = None) -> int:
@@ -126,20 +166,12 @@ def emit_disang(
     lines: List[str] = []
     n = 0
     for r in restraints:
-        atoms = r.get("atoms")
-        if not atoms or len(atoms) not in (2, 3):
-            raise ValueError(
-                f"restraint needs 2 atoms (distance) or 3 atoms (angle): {r}")
+        r = resolve_window(r, f"restraints.distance[{n}]")
+        atoms = r["atoms"]
         iat = [_resolve_atom_index(parm, a, chains) for a in atoms]
-        if len(iat) == 2:
-            defaults = (0.0, 0.5, 3.2, 8.0)          # Angstrom
-        else:
-            defaults = (0.0, 85.0, 135.0, 180.0)     # degrees, about atoms[1]
-        r1 = r.get("r1", defaults[0])
-        r2 = r.get("r2", defaults[1])
-        r3 = r.get("r3", defaults[2])
-        r4 = r.get("r4", defaults[3])
-        k = r.get("k", 2.0)
+        if len(set(iat)) != len(iat):
+            raise ValueError(f"restraints.distance[{n}]: {atoms} names one atom of the topology twice")
+        r1, r2, r3, r4, k = (r[key] for key in ("r1", "r2", "r3", "r4", "k"))
         comment = r.get("comment", " - ".join(atoms))
         lines.append(f"# {comment}")
         lines.append("&rst")
