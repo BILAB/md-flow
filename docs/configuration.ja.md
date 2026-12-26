@@ -27,7 +27,7 @@ mmCIF 入力では、`receptor_chains` と `ligand_chains` に元の鎖 ID を�
 ## OPC 以外の水モデル
 
 `forcefield.water` に `opc` 以外を指定する場合は、`water_box`、`water_frcmod`、`ions_frcmod` の設定も必要です（TIP3P なら `TIP3PBOX`、`frcmod.tip3p`、`frcmod.ionsjc_tip3p`）。これらを省略すると水ボックスとイオンのパラメータが OPC のままになってしまうため、mdflow は設定の読み込み時に停止します。
-`prepare` は `solvateBox` の箱を原子の範囲まで縮め、箱の面をはさんで重なる水を取り除きます。このため、最初の NPT は約 0.9 g/cm³ の密度から始まります。GROMACS はこの箱にイオンを加えます。塩のイオン対の数は、箱の体積と `ion_concentration` から求めた値を、最も近い整数に丸めたものです。
+`prepare` は `solvateBox` の箱を原子の範囲まで縮め、箱の面をはさんで重なる水を取り除きます。このため、最初の NPT は約 0.9 g/cm³ の密度から始まります。塩のイオン対の数は、平衡化で縮む箱の体積ではなく、水分子の数から決めます。`ion_concentration: 0.15` では、水 369 分子に 1 対です。このほかに、正味電荷を打ち消すイオンを加えます。
 
 ## `input.pdb` には溶質の構造を指定
 

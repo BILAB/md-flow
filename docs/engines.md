@@ -40,7 +40,6 @@ AmberTools of conda-forge, it runs the serial `MMPBSA.py` and says why:
 ```bash
 source /path/to/ambertools/amber.sh   # optional: AmberTools with MMPBSA.py.MPI
 source /path/to/pmemd/amber.sh        # pmemd, pmemd.cuda_SPFP, pmemd.MPI
-export GMX=/path/to/gromacs/bin/gmx   # optional: another gmx
 ```
 
 ## picking AMBER versions

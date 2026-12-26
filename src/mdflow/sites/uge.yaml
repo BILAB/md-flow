@@ -13,7 +13,6 @@ modules: []                                     # _TODO_
 # AMBER ≥ 24: AmberTools and pmemd ship as separate trees. Source both.
 amber_sh: /path/to/ambertools/amber.sh          # _TODO_
 pmemd_sh: /path/to/pmemd/amber.sh               # _TODO_ (set null if bundled)
-gromacs_bin: /path/to/gromacs/bin/gmx           # _TODO_
 conda_init: ~/miniconda3/etc/profile.d/conda.sh # _TODO_
 conda_env: mdflow                            # _TODO_
 node_select: ""

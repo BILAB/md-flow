@@ -46,8 +46,7 @@ The MD engine is set by `md.engine`: separately installed `pmemd` (default and
 reference), CPU `sander`, or `openmm`, which runs the same AMBER inputs with
 OpenMM and can use NVIDIA cuPotential for the nonbonded force. Read
 [engines.md](engines.md) before choosing OpenMM or cuPotential, and record the
-engine and its version. AmberTools and GROMACS prepare the topology; GROMACS is
-not used as the MD engine. The repository README explains installation.
+engine and its version. AmberTools prepares the topology. The repository README explains installation.
 
 ```bash
 mdflow init enzyme_case

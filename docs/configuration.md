@@ -37,9 +37,10 @@ A `forcefield.water` other than `opc` also needs `water_box`, `water_frcmod`, an
 `ions_frcmod` (TIP3P: `TIP3PBOX`, `frcmod.tip3p`, `frcmod.ionsjc_tip3p`); mdflow stops at
 load time otherwise, since the box and the ion parameters would still be OPC's.
 `prepare` shrinks the box of `solvateBox` to the atoms and removes the water that then
-overlaps across the faces, so that the first NPT run starts near 0.9 g/cm³. GROMACS adds the
-ions in this box. The number of salt pairs is that of `ion_concentration` in its volume,
-rounded to the nearest integer.
+overlaps across the faces, so that the first NPT run starts near 0.9 g/cm³. The number of
+salt pairs follows from the number of water molecules, not from the volume, which shrinks during
+the equilibration: `ion_concentration: 0.15` is one pair for 369 water molecules. Counter-ions
+of the net charge are added to these pairs.
 
 ## solute structure in `input.pdb`
 

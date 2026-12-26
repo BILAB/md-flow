@@ -54,7 +54,6 @@ cd "{workdir}"
 # guard against `set -u` x amber.sh interaction
 export PERL5LIB="${{PERL5LIB-}}"
 export PYTHONPATH="${{PYTHONPATH-}}"
-export GMXLDLIB="${{GMXLDLIB-}}"
 export LD_LIBRARY_PATH="${{LD_LIBRARY_PATH-}}"
 
 {modules_block}
@@ -67,7 +66,6 @@ set -u
 # preflight: check what this run needs before burning walltime
 {preflight}
 
-export GMX={gmx_bin}
 export MDFLOW_MPI_NP={mpi_np}
 {cpu_export}
 
@@ -107,7 +105,6 @@ def _preflight(site: Dict, stages: str, engine: str, to_stage: str = "mmpbsa",
     cpu = int(site.get("ngpus", 1)) == 0 or bool(env.get("MDFLOW_FORCE_CPU"))
     lines = []
     if "prepare" in selected and build:
-        lines.append(_need([site.get("gromacs_bin") or "gmx"], "gmx not on PATH (needed by prepare)"))
         lines.append(_need(["tleap"], "tleap not on PATH (source AmberTools' amber.sh)"))
     if selected & {"minimize", "equilibrate"}:
         lines.append(_need(["ambpdb"], "ambpdb not on PATH (source AmberTools' amber.sh)"))
@@ -270,7 +267,6 @@ def render_submit_script(
     amber_block = _amber_block(site.get("amber_sh"), site.get("pmemd_sh"))
     conda_block = _conda_block(site.get("conda_init"), site.get("conda_env"))
     extra_env_block = _extra_env_block(site.get("extra_env"))
-    gmx_bin = site.get("gromacs_bin") or "gmx"
 
     cli = ("mdflow run -c " + shlex.quote(str(config_path))
            + " -w " + shlex.quote(str(workdir)))
@@ -286,7 +282,7 @@ def render_submit_script(
         extra_directives="\n".join(directives), modules_block=modules_block,
         amber_block=amber_block, conda_block=conda_block, extra_env_block=extra_env_block,
         preflight=_preflight(site, stages or "all", engine, to_stage, nonbonded, skip, build, gate, join),
-        gmx_bin=gmx_bin, mpi_np=mpi_np, run_command=cli, workdir=str(workdir),
+        mpi_np=mpi_np, run_command=cli, workdir=str(workdir),
         # a site without GPUs runs pmemd.MPI, which is what the preflight checked
         cpu_export="export MDFLOW_FORCE_CPU=1" if ngpus == 0 else "",
     )

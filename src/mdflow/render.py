@@ -39,8 +39,3 @@ def render_to(template_name: str, ctx: Dict[str, Any], out_path: str | Path) -> 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     return atomic_write_text(out, text)
-
-
-def package_static(name: str) -> Path:
-    """Path to a static (non-templated) file under templates/."""
-    return _templates_dir() / name

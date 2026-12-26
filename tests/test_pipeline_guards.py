@@ -170,34 +170,6 @@ def test_pipeline_refuses_minimize_without_prepare(tmp_path: Path) -> None:
                               to_stage="minimize")
 
 
-def test_normalize_ions_idempotent(tmp_path: Path) -> None:
-    """Running _normalize_ions_and_water twice must be idempotent — the
-    second call sees Na+/Cl-/WAT and should not corrupt them."""
-    from mdflow.topology import _normalize_ions_and_water
-
-    pdb = tmp_path / "test.pdb"
-    pdb.write_text(textwrap.dedent("""\
-        ATOM      1  NA   NA  X 100      10.000  20.000  30.000  1.00  0.00
-        ATOM      2  CL   CL  X 101      11.000  21.000  31.000  1.00  0.00
-        ATOM      3  Na   Na  X 102      12.000  22.000  32.000  1.00  0.00
-        ATOM      4  Cl   Cl  X 103      13.000  23.000  33.000  1.00  0.00
-        ATOM      5  O   SOL  X 200      40.000  40.000  40.000  1.00  0.00
-        ATOM      6  O   HOH  X 201      41.000  41.000  41.000  1.00  0.00
-        END
-    """))
-    _normalize_ions_and_water(pdb)
-    once = pdb.read_text()
-    assert "Na+" in once
-    assert "Cl-" in once
-    assert "WAT" in once
-    assert "SOL" not in once
-    assert "HOH" not in once
-
-    _normalize_ions_and_water(pdb)
-    twice = pdb.read_text()
-    assert once == twice, "idempotency: 2nd pass must be a no-op"
-
-
 def test_evict_amber_parmed_noop_without_amberhome(monkeypatch: pytest.MonkeyPatch) -> None:
     """When AMBERHOME is not set, _evict_amber_parmed must be a safe no-op."""
     from mdflow.topology import _evict_amber_parmed
@@ -493,12 +465,14 @@ def test_final_topology_check(tmp_path: Path, monkeypatch) -> None:
 
     fake.load_file = lambda *a: _fake_top([0.5, -0.5], ["ALA", "WAT", "Na+", "Cl-"])
     assert topology._check_final_topology(parm, parm, cfg)["Na+"] == 1
-    fake.load_file = lambda *a: _fake_top([1.0, 0.0], ["ALA", "WAT"])          # genion skipped
+    fake.load_file = lambda *a: _fake_top([1.0, 0.0], ["ALA", "WAT"])          # no counter-ion
     with pytest.raises(RuntimeError, match="not neutral"):
         topology._check_final_topology(parm, parm, cfg)
-    fake.load_file = lambda *a: _fake_top([0.0], ["ALA", "WAT"])               # neutral, no salt
-    with pytest.raises(RuntimeError, match=r"ion_concentration.*requires 1 added Na\+/Cl- pairs"):
-        topology._check_final_topology(parm, parm, cfg)
+    fake.load_file = lambda *a: _fake_top([0.0], ["ALA", "WAT", "Na+", "Cl-"])
+    assert topology._check_final_topology(parm, parm, cfg, salt=(1, 1))["Cl-"] == 1
+    for salt in ((0, 0), (2, 1), (1, 2)):
+        with pytest.raises(RuntimeError, match=r"has 1 Na\+ and 1 Cl-, but"):
+            topology._check_final_topology(parm, parm, cfg, salt=salt)
     parm.write_text("")
     with pytest.raises(RuntimeError, match="missing or empty"):
         topology._check_final_topology(parm, parm, cfg)
@@ -552,8 +526,8 @@ def test_failed_prepare_leaves_no_complex_parm7(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
     monkeypatch.setattr(topology, "_run_tleap", fake_tleap)
     monkeypatch.setattr(topology, "_close_box", lambda top: None)
-    monkeypatch.setattr(topology, "_gmx_exec", lambda: (_ for _ in ()).throw(RuntimeError("no gmx")))
-    with pytest.raises(RuntimeError, match="no gmx"):
+    monkeypatch.setattr("mdflow.ions.name_as_leap", lambda top: (_ for _ in ()).throw(RuntimeError("no room")))
+    with pytest.raises(RuntimeError, match="no room"):
         topology.prepare_topology(cfg, root)
     assert not (root / "a_top" / "complex.parm7").exists()
 
@@ -1024,7 +998,7 @@ def test_schedulers_and_preflight(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="job name"):
             render_submit_script({"scheduler": "pbs"}, tmp_path, cfg_p, jobname=bad)
     cpu = render_submit_script({"scheduler": "pbs", "ngpus": 0}, tmp_path, cfg_p, stages="equilibrate")
-    assert "pmemd.MPI" in cpu and "pmemd.cuda" not in cpu and "gmx" not in cpu.split("export GMX")[0]
+    assert "pmemd.MPI" in cpu and "pmemd.cuda" not in cpu and "gmx" not in cpu.lower()
     assert "export MDFLOW_FORCE_CPU=1" in cpu      # so equilibrate takes the pmemd.MPI path the preflight checked
     gpu = render_submit_script({"scheduler": "pbs"}, tmp_path, cfg_p)
     assert "pmemd.cuda_SPFP" in gpu and "ambermd.org" in gpu and "command -v tleap" in gpu
@@ -1039,7 +1013,7 @@ def test_schedulers_and_preflight(tmp_path: Path) -> None:
     only_mm = render_submit_script({"scheduler": "pbs"}, tmp_path, cfg_p, stages="mmpbsa")
     assert "command -v cpptraj" in only_mm and "command -v ambpdb" not in only_mm
     sd = render_submit_script({"scheduler": "pbs"}, tmp_path, cfg_p, engine="sander")
-    assert "command -v sander.MPI" in sd and "pmemd" not in sd.split("export GMX")[0]
+    assert "command -v sander.MPI" in sd and "pmemd" not in sd
 
 
 def test_engine_selection_and_missing_pmemd(monkeypatch) -> None:

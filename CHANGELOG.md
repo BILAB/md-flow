@@ -18,6 +18,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `prepare` stops if two SG atoms are closer than 2.5 Å and no disulfide is declared. It cut such bonds.
   - `mmpbsa.radii` follows `mmpbsa.igb`, and `mmpbsa.saltcon` follows `solvent.ion_concentration`, if they are not set.
     Radii of another GB model, and ff19SB with a water other than OPC, give a warning.
+- **`prepare` no longer needs GROMACS.** mdflow replaces water by the salt itself. `hpc.gromacs_bin` has no effect, and
+  `a_top/` holds no `.gro`, `.top` and `.tpr` files.
+- **The salt is counted from the water, not from the volume of the box before the equilibration.** Two test
+  systems with `ion_concentration: 0.15` had 0.18 and 0.19 M relative to their water, and now have 0.15 M. New systems
+  hold about 20 % fewer salt pairs.
 - `new_velocities` moves from `a_top/prepare_summary.json` to the `velocities` event in `repNN/run.log`, which the run
   that used them writes.
 - `restraint_weights` written for the seven NPT stages of md-flow load again.
@@ -37,7 +42,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - MM/PBSA counts as finished only with a binding energy in its result, not with a heading alone.
 - The same trajectory under two names is found by its coordinates, also with another title or time origin.
-- `prepare` passes on every GROMACS warning except the one about the net charge, which it is about to neutralize.
 - OpenMM accepts rhombic dodecahedra and octahedra with exact angles.
 - The analysis reads MM/PBSA results of GBNSR6 (`igb: 66`).
 - The job script checks for cpptraj before MM/PBSA, and the MPI check for a failed start.

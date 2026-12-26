@@ -4,10 +4,9 @@ channels:
 dependencies:
   - python>=3.10,<3.13
   - pip
-  # AmberTools (tleap, cpptraj, MMPBSA.py, sander) and GROMACS (gmx, used by prepare).
+  # AmberTools: tleap, cpptraj, MMPBSA.py, sander.
   # pmemd is not on conda: install it from https://ambermd.org/GetAmber.php
   - ambertools
-  - gromacs
   - parmed>=4.0
   - gemmi>=0.6
   - biopython>=1.79

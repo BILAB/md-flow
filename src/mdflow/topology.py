@@ -4,18 +4,15 @@ Pipeline:
   1. CIF → PDB (gemmi)
   2. insert_ter against original PDB (source sequence and explicit boundaries)
   3. tleap solvate → solvated.parm7 / .rst7
-  4. parmed → solvated.gro / .top  (for gmx genion)
-  5. gmx genion to add ions at target salt concentration
-  6. gmx editconf → ionized.pdb
-  7. resname / NA / CL fixups for AMBER
-  8. insert_ter (chain boundaries from the original PDB)
-  9. tleap re-load (no solvate, just box) → final.parm7 / .rst7, checked, then
+  4. shrink the box to the atoms, replace water by salt (mdflow.ions) → ionized.pdb
+  5. insert_ter (chain boundaries from the original PDB)
+  6. tleap re-load (no solvate, just box) → final.parm7 / .rst7, checked, then
      renamed to complex.parm7 / .rst7 / .pdb
 
 complex.parm7 therefore exists only for a topology that passed the final check;
 the pipeline skips `prepare` on its presence.
 
-Requires `tleap`, `gmx` on PATH and `parmed` python module.
+Requires `tleap` on PATH and the `parmed` python module.
 """
 from __future__ import annotations
 
@@ -90,7 +87,7 @@ def _run_tleap(script: str, cwd: Path) -> None:
 
 
 def salt_ion(name: str, sign: int) -> Tuple[str, str, str]:
-    """(genion name, LEaP residue name, LEaP atom name) of `solvent.ion_pos` / `ion_neg`."""
+    """(element, LEaP residue name, LEaP atom name) of `solvent.ion_pos` / `ion_neg`."""
     key = str(name).strip().rstrip("+-").upper()
     key = {"I": "IOD"}.get(key, key)
     if SALT_IONS.get(key, (0,))[0] != sign:
@@ -125,10 +122,11 @@ def _image_distance_when_turned(top, vectors) -> float | None:
 
 
 def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 0,
-                          *, box=None, initial_ions=(0, 0)) -> Dict:
+                          *, box=None, salt: Tuple[int, int] | None = None) -> Dict:
     """Read the finished topology back and fail on what a silently skipped step
-    leaves behind: an empty file, a non-neutral system, no salt ions, a declared
-    disulfide that is missing or bonds two distant sulfur atoms."""
+    leaves behind: an empty file, a non-neutral system, a wrong number of salt ions, a declared
+    disulfide that is missing or bonds two distant sulfur atoms. `salt`: the ions that the
+    topology must hold, those of the input included."""
     if not parm.is_file() or parm.stat().st_size == 0:
         raise RuntimeError(f"{parm} is missing or empty after the final tleap")
     _evict_amber_parmed()
@@ -140,7 +138,7 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
     if box is not None:
         for path, actual in ((parm, pmd.load_file(str(parm)).box), (rst, _read_restart(rst).box)):
             if actual is None or not np.allclose(actual, box, rtol=0, atol=1e-6):
-                raise RuntimeError(f"{path.name}: box differs from the GROMACS ion placement box")
+                raise RuntimeError(f"{path.name}: box differs from the one the salt was placed in")
     charge = sum(a.charge for a in top.atoms)
     names = [r.name for r in top.residues]
     single_atoms = [r.name for r in top.residues if len(r.atoms) == 1]
@@ -172,30 +170,11 @@ def _check_final_topology(parm: Path, rst: Path, cfg: Dict, n_disulfides: int = 
     # The same neutrality bound as the equilibration gate (|q| < 1e-3).
     if abs(charge) >= 1e-3:
         raise RuntimeError(f"final topology is not neutral (net charge {charge:.4f}); "
-                           f"genion -neutral did not take effect, or the charges of a "
-                           f"custom residue do not sum to an integer")
-    salt = cfg["solvent"]["ion_concentration"]
-    expected_pairs = volume * salt * 6.02214076e-4
-    pairs = min(summary[pos] - initial_ions[0], summary[neg] - initial_ions[1])
-    # genion rounds to the nearest number in single precision, so only a value next to .5 may go either way
-    margin = 1e-4 * max(1.0, expected_pairs)
-    if not int(expected_pairs - margin + 0.5) <= pairs <= int(expected_pairs + margin + 0.5):
-        raise RuntimeError(f"solvent.ion_concentration: {salt} M requires {expected_pairs:.0f} "
-                           f"added {pos}/{neg} pairs in this box. The topology has {pairs}")
+                           f"the charges of a custom residue do not sum to an integer")
+    if salt is not None and (summary[pos], summary[neg]) != tuple(salt):
+        raise RuntimeError(f"the topology has {summary[pos]} {pos} and {summary[neg]} {neg}, but "
+                           f"{salt[0]} and {salt[1]} were placed")
     return summary
-
-
-def _grompp_before_ions(cmd: List[str], cwd: Path) -> None:
-    """GROMACS warns about a net charge, which genion is about to neutralize. Any other warning
-    means that the system is not read as LEaP wrote it."""
-    print(f"[mdflow] $ {' '.join(cmd)}", flush=True, file=sys.stderr)
-    proc = subprocess.run(cmd, cwd=str(cwd), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    sys.stderr.write(proc.stdout)
-    warnings = re.findall(r"^WARNING \d+[^\n]*\n(.*?)(?=\n\s*\n|\Z)", proc.stdout, re.S | re.M)
-    others = [" ".join(w.split()) for w in warnings if "system with net charge" not in " ".join(w.split())]
-    if proc.returncode or others:
-        raise RuntimeError("gmx grompp does not accept the solvated system before the ions are placed: "
-                           + ("; ".join(others) or "see its output above"))
 
 
 def _close_box(top) -> None:
@@ -222,57 +201,6 @@ def _close_box(top) -> None:
     if removed:
         top.strip(":" + ",".join(str(water[k].idx + 1) for k in sorted(removed)))
     top.box = [*box, 90.0, 90.0, 90.0]
-
-
-def _gmx_exec() -> str:
-    """Pick the gmx binary: env override, then PATH, else error."""
-    if "GMX" in os.environ:
-        return os.environ["GMX"]
-    for cand in ("gmx", "gmx_mpi"):
-        if shutil.which(cand):
-            return cand
-    raise RuntimeError(
-        "gromacs `gmx` not on PATH; set $GMX or load the gromacs module."
-    )
-
-
-def _sed_inplace(path: Path, pairs: List[tuple]) -> None:
-    from .render import atomic_write_text
-    text = path.read_text()
-    for old, new in pairs:
-        text = text.replace(old, new)
-    atomic_write_text(path, text)
-
-
-# AMBER OPC water box uses resname/atomname triplet (WAT, O, H1, H2). Other
-# resname conventions (SOL/HOH) and ion names from gmx need normalization.
-_ION_RENAMES = {
-    "NA": ("Na+", "Na+"),  # gmx (uppercase) → AMBER
-    "Na": ("Na+", "Na+"),  # gmx (capitalized) → AMBER
-    "CL": ("Cl-", "Cl-"),
-    "Cl": ("Cl-", "Cl-"),
-}
-_WATER_RENAMES = {"SOL": "WAT", "HOH": "WAT"}
-
-
-def _normalize_ions_and_water(pdb_path: Path, salt: Tuple[Tuple[str, str, str], ...] = ()) -> None:
-    """Rewrite ATOM records column-aware: ion atom-name + resname → the names of the
-    LEaP units (Na+/Cl-, and those of `salt` as `salt_ion` gives them); SOL → WAT. Idempotent."""
-    renames = {**{name: (atom, residue) for name, residue, atom in salt}, **_ION_RENAMES}
-    out: List[str] = []
-    with open(pdb_path, "r", encoding="utf-8") as f:
-        for line in f:
-            if line.startswith(("ATOM", "HETATM")) and len(line) >= 27:
-                resname = line[17:20].strip()
-                if resname in renames:
-                    new_atom, new_res = renames[resname]
-                    line = line[:12] + f"{new_atom:^4s}" + line[16] + f"{new_res:>3s}" + line[20:]
-                elif resname in _WATER_RENAMES:
-                    new_res = _WATER_RENAMES[resname]
-                    line = line[:17] + f"{new_res:>3s}" + line[20:]
-            out.append(line)
-    from .render import atomic_write_text
-    atomic_write_text(pdb_path, "".join(out))
 
 
 def _sha256(path: Path) -> str:
@@ -845,38 +773,21 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     render.render_to("leap_solvate.in.j2", leap_ctx, leap1)
     _run_tleap("leap1.in", a_top)
 
-    # 5. final box, then parmed → gro/top
+    # 5. final box, then salt in place of water
     _evict_amber_parmed()
     import parmed as pmd  # type: ignore
     amber = pmd.load_file(str(a_top / "solvated.parm7"), str(a_top / "solvated.rst7"))
     _close_box(amber)
-    amber.save(str(a_top / "solvated.gro"), overwrite=True)
-    amber.save(str(a_top / "solvated.top"), overwrite=True)
+    from .ions import name_as_leap, salt_numbers, write_with_salt
+    name_as_leap(amber)
+    names = [(residue, atom) for _, residue, atom in ions]
+    added = salt_numbers(sum(a.charge for a in amber.atoms), sum(r.name == "WAT" for r in amber.residues),
+                         cfg["solvent"]["ion_concentration"])
+    present = [sum(r.name == residue and len(r.atoms) == 1 for r in amber.residues) for residue, _ in names]
+    salt_box = [round(float(x), 3) for x in amber.box[:3]]
+    write_with_salt(amber, added, names, a_top / "ionized.pdb")
 
-    _sed_inplace(a_top / "solvated.top", [("WAT", "SOL")])
-
-    # 6. gmx grompp + genion
-    gmx = _gmx_exec()
-    ions_mdp = a_top / "ions.mdp"
-    shutil.copy2(render.package_static("ions.mdp"), ions_mdp)
-    _grompp_before_ions([gmx, "grompp", "-f", "ions.mdp", "-c", "solvated.gro", "-p",
-                         "solvated.top", "-o", "ions.tpr", "-maxwarn", "1"], a_top)
-    salt = cfg["solvent"]["ion_concentration"]
-    # Pass uppercase ion names so the PDB columns are case-stable across gmx
-    # versions; AMBER expects 'Na+' / 'Cl-' which we substitute in step 7.
-    pname, nname = ions[0][0], ions[1][0]
-    _run([gmx, "genion", "-s", "ions.tpr", "-o", "ionized.gro",
-          "-p", "solvated.top", "-neutral", "-conc", str(salt),
-          "-pname", pname, "-nname", nname,
-          "-seed", "1"], cwd=a_top, input_str="SOL\n")
-    ion_box = pmd.load_file(str(a_top / "ionized.gro")).box
-    _run([gmx, "editconf", "-f", "ionized.gro", "-o", "ionized.pdb"], cwd=a_top)
-
-    # 7. AMBER-friendly atom & residue names: NA/Na → Na+, CL/Cl → Cl-,
-    # SOL/HOH → WAT. Column-aware to survive different gmx output conventions.
-    _normalize_ions_and_water(a_top / "ionized.pdb", ions)
-
-    # 8. Restore source sequence breaks and explicit TER before the second tleap.
+    # 6. Restore source sequence breaks and explicit TER before the second tleap.
     # Use the solute PDB snapshot as the reference, NOT the gemmi-written CIF:
     # gemmi collapses many same-resname HETATM (e.g. crystal waters in one chain)
     # to a single auth_seq_id, which makes Bio.PDB's MMCIFParser raise
@@ -886,13 +797,13 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     pdblib.insert_ter_against_reference(original_pdb, a_top / "ionized.pdb",
                                         a_top / "ionized.pdb", sequence_source=src, source_keys=source_keys)
 
-    # 9. second tleap in the box of step 5; outputs are checked
+    # 7. second tleap in the box of step 5; outputs are checked
     # before they take the complex.* names the pipeline keys on. Water between two
     # chains of the input now follows the solute, so the Cys have new indices.
     ss_bonds = _disulfide_indices(a_top / "ionized.pdb", disulfides, source_keys)
     leap2 = a_top / "leap2.in"
     render.render_to("leap_resolvate.in.j2", {
-        **leap_ctx, "ss_bonds": ss_bonds, "box_lengths": ion_box[:3],
+        **leap_ctx, "ss_bonds": ss_bonds, "box_lengths": salt_box,
         "pdb_in": _leap_input(a_top / "ionized.pdb", ss_bonds), "parm_out": "final.parm7",
         "rst_out": "final.rst7", "pdb_out": "final.pdb"}, leap2)
     _run_tleap("leap2.in", a_top)
@@ -901,10 +812,9 @@ def prepare_topology(cfg: Dict, workdir: Path) -> Dict[str, str]:
     restart = _read_restart(final_rst)
     restart.coordinates = pmd.load_file(str(a_top / "final.pdb")).coordinates
     restart.write(str(final_rst))
-    initial_ions = tuple(sum(r.name == name and len(r.atoms) == 1 for r in amber.residues)
-                         for _, name, _ in ions)
-    summary = _check_final_topology(a_top / "final.parm7", final_rst, cfg,
-                                    n_disulfides=len(ss_bonds), box=ion_box, initial_ions=initial_ions)
+    summary = _check_final_topology(a_top / "final.parm7", final_rst, cfg, n_disulfides=len(ss_bonds),
+                                    box=[*salt_box, 90.0, 90.0, 90.0],
+                                    salt=(present[0] + added[0], present[1] + added[1]))
     if source_keys is not None:
         sources = pdblib.topology_residue_sources(pmd.load_file(str(a_top / "final.parm7")), canonical_cif)
         mapping = [dict(residue, topology_index=index) for index, residue in sources.items()]

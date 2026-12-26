@@ -27,7 +27,6 @@ pip install nv-openmm-plugin              # optional: NVIDIA cuPotential (Linux,
 ```bash
 source /path/to/ambertools/amber.sh   # optional: AmberTools with MMPBSA.py.MPI
 source /path/to/pmemd/amber.sh        # pmemd, pmemd.cuda_SPFP, pmemd.MPI
-export GMX=/path/to/gromacs/bin/gmx   # optional: another gmx
 ```
 
 ## AMBER バージョンの選び方

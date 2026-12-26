@@ -1,18 +1,17 @@
 # Integration tests (cluster-dependent)
 
-Tests in this directory exercise the binary stack — `tleap`, `gmx`,
+Tests in this directory exercise the binary stack — `tleap`,
 `pmemd.MPI` / `pmemd.cuda_SPFP`, `MMPBSA.py.MPI`, `antechamber`. They
 cannot run on a clean GitHub Actions runner and are **excluded from CI**
 via `pytest --ignore=tests/integration` in `.github/workflows/ci.yml`.
 
 ## Running locally
 
-After the cluster's AMBER + GROMACS stack is on PATH:
+After the cluster's AMBER stack is on PATH:
 
 ```bash
 source /path/to/ambertools/amber.sh
 source /path/to/pmemd/amber.sh
-export GMX=/path/to/gromacs/bin/gmx
 conda activate mdflow
 python -m pytest tests/integration -q
 ```

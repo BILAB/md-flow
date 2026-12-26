@@ -81,7 +81,7 @@ What can still stop or mislead a run, and what to do about it.
 - **A prepare lock from another host** needs manual recovery if the owner has
   stopped. The waiting message names the owner and how to remove the lock.
   See [HPC submission](hpc.md).
-- **Spaces or shell characters** (`$(`) in the work directory, the gmx path, or a custom file
+- **Spaces or shell characters** (`$(`) in the work directory or a custom file
   name can break the submit script and LEaP. The equilibration gate, the join of production
   segments, MM/PBSA and the analysis work in paths with spaces.
 - **Salt ions count as solvent wherever they are.** The default masks cover the monovalent ions
