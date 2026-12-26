@@ -7,16 +7,20 @@
 1. Convert mmCIF to PDB with temporary chain IDs and residue numbers for LEaP.
 2. Save the solute layout for TER reinsertion.
 3. `tleap` solvate → `solvated.parm7 / .rst7`
-4. shrink the box to the atoms, remove the water that then overlaps across the
-   faces, and write `solvated.gro / .top` with `parmed` (so gmx can ionize)
-5. `gmx grompp + genion` to add Na⁺/Cl⁻ (or the monovalent ions set as
-   `ion_pos` and `ion_neg`) at the requested concentration
-6. `gmx editconf` writes the rebalanced PDB
-7. column-aware ion / water rename (NA→Na+, CL→Cl-, SOL→WAT)
-8. TER reinjection from source chain breaks and polymer-sequence metadata;
+4. shrink the box to the atoms, and remove the water that then overlaps across the
+   faces
+5. replace water by Na⁺/Cl⁻ (or the monovalent ions set as `ion_pos` and `ion_neg`) →
+   `ionized.pdb`
+6. TER reinjection from source chain breaks and polymer-sequence metadata;
    author-number gaps alone do not define a peptide break
-9. Rebuild the AMBER files with the GROMACS box and coordinates. Verify the box
-   in both the topology and the restart, neutrality, and the number of salt pairs.
+7. Rebuild the AMBER files in the same box. Verify the box in both the topology and
+   the restart, neutrality, and the numbers of ions.
+
+The salt is the counter-ions of the net charge plus the pairs that give `ion_concentration`
+relative to the water: 0.15 M is one pair for 369 water molecules. The volume is not used,
+because the box shrinks during the equilibration. Ions take the places of random water
+molecules at least 6 Å from the solute and from each other (less in a box without that
+room), always the same ones for the same system.
 
 Outputs land under `<workdir>/a_top/`.
 For mmCIF, `residue_map.json` records the original solute chain IDs, residue
@@ -33,7 +37,7 @@ forcefield:
   general: gaff2                  # leaprc.<name>
 solvent:
   buffer_A: 10.0                  # Å of OPC water padding around solute
-  ion_concentration: 0.15         # M (gmx genion -conc)
+  ion_concentration: 0.15         # M, relative to the water
 ```
 
 ## adding a non-standard ligand (cofactor / substrate)
@@ -188,8 +192,6 @@ If the value is well below `cut` (10 Å), as for elongated proteins, raise `solv
   "No bonds found" warnings or `FATAL: Atom does not have a type`, your
   PDB likely carries a hetero residue without a force-field entry — see
   `forcefield_setup.md`.
-- `gmx genion` writes ions whose case differs by gmx release (`NA`/`Na`).
-  `_normalize_ions_and_water` handles both — don't hand-patch with sed.
 - `parmed` round-trip can fail if AMBER 24's bundled `parmed` is on
   PYTHONPATH ahead of your conda env (numpy 2.x removed `numpy.compat`).
   AmberTools 25's bundled `parmed` works directly; use AmberTools 25 if

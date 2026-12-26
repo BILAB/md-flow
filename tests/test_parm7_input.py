@@ -416,7 +416,7 @@ def test_submit_script_asks_only_for_the_tools_of_the_stages_that_run(tmp_path: 
     assert "tleap not on PATH" not in imported and "pmemd.cuda" in imported
     analysis_only = render_submit_script(*args, build=False, skip=(
         "minimize", "equilibrate", "rest_pr", "pre_pr", "production"))
-    assert "pmemd.cuda" not in analysis_only and "gmx not on PATH" not in analysis_only
+    assert "pmemd.cuda" not in analysis_only and "tleap not on PATH" not in analysis_only
     assert "cpptraj not on PATH" in analysis_only
     assert "ante-MMPBSA.py not on PATH" in analysis_only
 

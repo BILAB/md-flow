@@ -135,7 +135,7 @@ def test_the_ligand_is_not_guessed_in_a_dimer(tmp_path: Path) -> None:
     assert masks(("ALA", "A", 1), ("GLY", "A", 2), ("SER", "B", 1))["ligand_mask"] == ":3-3"
 
 
-# ---------------------------------------------------------------- disulfides and salt
+# ---------------------------------------------------------------- disulfides
 
 
 def test_cysteines_at_bond_distance_need_a_record(tmp_path: Path) -> None:
@@ -164,31 +164,6 @@ def test_cysteines_at_bond_distance_need_a_record(tmp_path: Path) -> None:
                     + alternate(3, 40, 7.0, "A") + alternate(4, 40, 7.0, "B") + "END\n")
     with pytest.raises(ValueError, match="no disulfide is declared"):
         _check_input_connections(path)
-
-
-@pytest.mark.parametrize("expected, pairs, ok", [
-    (0.4995, 0, True), (0.4995, 1, False), (0.5005, 1, True), (0.5005, 0, False), (0.5, 0, True), (0.5, 1, True),
-    (33.2, 33, True), (33.2, 34, False), (33.6, 34, True), (33.6, 33, False)])
-def test_the_salt_is_the_nearest_number_of_pairs(tmp_path: Path, monkeypatch, expected, pairs, ok) -> None:
-    from mdflow import topology
-    volume = expected / (0.15 * 6.02214076e-4)
-    edge = volume ** (1 / 3)
-    names = ["ALA"] + ["WAT"] * 3 + ["Na+"] * pairs + ["Cl-"] * pairs
-    import types
-    top = types.SimpleNamespace(
-        atoms=[types.SimpleNamespace(charge=0.0, mass=12.0, name="C", residue=None) for _ in names],
-        residues=[types.SimpleNamespace(name=n, idx=i, atoms=[None]) for i, n in enumerate(names)],
-        box=[edge] * 3 + [90.0] * 3, bonds=[])
-    monkeypatch.setattr("parmed.load_file", lambda *a, **k: top)
-    monkeypatch.setattr(topology, "_evict_amber_parmed", lambda: None)
-    for name in ("s.parm7", "s.rst7"):
-        (tmp_path / name).write_text("x")
-    cfg = _config(tmp_path, "input: {pdb: in.pdb}\n")
-    if ok:
-        assert topology._check_final_topology(tmp_path / "s.parm7", tmp_path / "s.rst7", cfg)["Na+"] == pairs
-    else:
-        with pytest.raises(RuntimeError, match="solvent.ion_concentration"):
-            topology._check_final_topology(tmp_path / "s.parm7", tmp_path / "s.rst7", cfg)
 
 
 # ---------------------------------------------------------------- results and their conditions
@@ -407,22 +382,3 @@ def test_the_numerical_born_model_has_its_own_section(tmp_path: Path) -> None:
         parse_mmpbsa(path, "gb")
     cfg = _config(tmp_path, "input: {pdb: in.pdb}\nmmpbsa: {igb: 66, decomp: []}\n")
     assert cfg["mmpbsa"]["igb"] == 66 and cfg["mmpbsa"]["radii"] == "mbondi3"
-
-
-NET_CHARGE = ("WARNING 1 [file solvated.top, line 36402]:\n  You are using Ewald electrostatics in a system with net charge. "
-              "This can\n  lead to severe artifacts, such as ions moving into regions with low\n  dielectric.\n\n")
-
-
-@pytest.mark.parametrize("text, code, ok", [
-    ("NOTE 1 [file ions.mdp]:\n  For a correct single-point energy\n\n", 0, True), (NET_CHARGE, 0, True),
-    ("WARNING 1 [file ions.mdp]:\n  Unknown left-hand 'rvdq' in parameter file\n\n", 0, False), ("Fatal error\n", 1, False)])
-def test_only_the_warning_about_the_charge_is_passed(tmp_path: Path, monkeypatch, text, code, ok) -> None:
-    import types
-
-    from mdflow import topology
-    monkeypatch.setattr(topology.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=text, returncode=code))
-    if ok:
-        topology._grompp_before_ions(["gmx", "grompp"], tmp_path)
-    else:
-        with pytest.raises(RuntimeError, match="does not accept the solvated system"):
-            topology._grompp_before_ions(["gmx", "grompp"], tmp_path)

@@ -37,7 +37,7 @@ def _peptide(directory, sequence="ACE ALA VAL NME"):
 
 
 def _prepare(directory, source, settings=""):
-    _tools("gmx", "tleap")
+    _tools("tleap")
     cfg = _config(directory, f"replicas: 1\ninput: {{pdb: {source.name}}}\n" + settings)
     result = topology.prepare_topology(cfg, directory)
     return Path(result["parm"])
@@ -66,29 +66,33 @@ saveAmberParm p peptide.parm7 peptide.rst7""", "peptide.parm7")
 
 
 @pytest.mark.parametrize("water", ["opc", "tip3p", "spce", "tip4pew"])
-def test_preserve_genion_box_and_positions(tmp_path, water):
+def test_salt_replaces_water_in_the_same_box(tmp_path, water):
     import parmed
     from parmed.amber import Rst7
-    from parmed.gromacs import GromacsGroFile
     from scipy.spatial import cKDTree
 
     box = {"opc": "OPCBOX", "tip3p": "TIP3PBOX", "spce": "SPCBOX", "tip4pew": "TIP4PEWBOX"}[water]
     ion_parameters = "frcmod.ionslm_126_opc" if water == "opc" else f"frcmod.ionsjc_{water}"
-    parm = _prepare(tmp_path, _peptide(tmp_path),
+    parm = _prepare(tmp_path, _peptide(tmp_path, "ACE LYS LYS VAL NME"),
                     f"forcefield: {{water: {water}, water_box: {box}, water_frcmod: frcmod.{water}, "
-                    f"ions_frcmod: {ion_parameters}}}\nsolvent: {{buffer_A: 8, ion_concentration: 0.15}}\n")
+                    f"ions_frcmod: {ion_parameters}}}\nsolvent: {{buffer_A: 12, ion_concentration: 0.15}}\n")
     top = parmed.load_file(str(parm))
     rst = Rst7.open(str(parm.with_suffix(".rst7")))
-    gmx = GromacsGroFile.parse(str(parm.with_name("ionized.gro")))
-    np.testing.assert_allclose(top.box, gmx.box, atol=1e-6, rtol=0)
-    np.testing.assert_allclose(rst.box, gmx.box, atol=1e-6, rtol=0)
+    placed = [line for line in parm.with_name("ionized.pdb").read_text().splitlines() if line.startswith("ATOM")]
+    np.testing.assert_allclose(top.box, rst.box, atol=1e-6, rtol=0)
     # LEaP may reorder ions and water, so compare the complete coordinate multiset.
-    positions = lambda xyz: sorted(map(tuple, np.round(np.asarray(xyz).reshape(-1, 3), 3)))
-    assert positions(rst.coordinates) == positions(gmx.coordinates)
-    pairs = int(np.prod(gmx.box[:3]) * 0.15 * 6.02214076e-4 + 0.5)
-    assert [sum(r.name == name for r in top.residues) for name in ("Na+", "Cl-")] == [pairs, pairs]
+    positions = lambda xyz: sorted(map(tuple, np.round(np.asarray(xyz, dtype=float).reshape(-1, 3), 3)))
+    file = [[float(line[k:k + 8]) for k in (30, 38, 46)] for line in placed]
+    assert positions(rst.coordinates) == positions(file)
+    count = {name: sum(r.name == name for r in top.residues) for name in ("Na+", "Cl-", "WAT")}
+    assert count["Cl-"] == count["Na+"] + 2 and count["Na+"] == round(0.15 * count["WAT"] / 55.34)
+    xyz = np.asarray(rst.coordinates).reshape(-1, 3)
+    ions = xyz[[r.atoms[0].idx for r in top.residues if r.name in ("Na+", "Cl-")]] % top.box[:3]
+    solute = xyz[[a.idx for r in top.residues if r.name not in ("Na+", "Cl-", "WAT") for a in r.atoms]] % top.box[:3]
+    assert cKDTree(solute, boxsize=top.box[:3]).query(ions)[0].min() > 5.99
+    assert not cKDTree(ions, boxsize=top.box[:3]).query_pairs(5.99)
     # no empty space at the faces, and no overlap across them
-    np.testing.assert_allclose(np.ptp(np.asarray(gmx.coordinates).reshape(-1, 3), axis=0), top.box[:3], atol=1.5)
+    np.testing.assert_allclose(np.ptp(np.array(file), axis=0), top.box[:3], atol=1.5)
     oxygen = np.asarray(rst.coordinates).reshape(-1, 3)[[r.atoms[0].idx for r in top.residues if r.name == "WAT"]]
     oxygen %= top.box[:3]
     assert cKDTree(oxygen, boxsize=top.box[:3]).query_pairs(2.45) <= cKDTree(oxygen).query_pairs(2.45)

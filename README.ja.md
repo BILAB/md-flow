@@ -27,7 +27,7 @@ mdflow status -c mysys/system.yaml
 
 | ステージ | ディレクトリ | 内容 | デフォルトの長さ |
 |---|---|---|---|
-| `prepare` | `a_top/` | 複合体を溶媒和・中和する（tleap、`gmx genion`）。全レプリカで 1 回だけ | |
+| `prepare` | `a_top/` | 複合体を溶媒和・中和する（tleap）。全レプリカで 1 回だけ | |
 | `minimize` | `b_min/` | 2 段階のエネルギー最小化 | |
 | `equilibrate` | `c_eq/` | 300 K への NVT 昇温、位置拘束を段階的に弱める NPT、平衡化の判定（gate） | 1 ns |
 | `rest_pr` | `d_rest_pr/` | 設定した拘束を最大強度でかけた MD | 50 ns |
@@ -54,12 +54,12 @@ mdflow status -c mysys/system.yaml
 ```bash
 git clone https://github.com/BILAB/mdflow
 cd mdflow
-conda env create -n mdflow -f conda-env.yml   # AmberTools + GROMACS from conda-forge
+conda env create -n mdflow -f conda-env.yml   # AmberTools from conda-forge
 conda activate mdflow
 pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optional
 ```
 
-`conda-env.yml` を使うと、AmberTools（tleap、antechamber、cpptraj、sander、MMPBSA.py）と GROMACS（`gmx`、`prepare` でのイオン配置に使用）がインストールされます。デフォルトの MD エンジンの pmemd は、<https://ambermd.org/GetAmber.php> から別にインストールします。pmemd、sander、OpenMM については[エンジンと AMBER のビルド](docs/engines.ja.md)を参照してください。
+`conda-env.yml` を使うと、AmberTools（tleap、antechamber、cpptraj、sander、MMPBSA.py）がインストールされます。デフォルトの MD エンジンの pmemd は、<https://ambermd.org/GetAmber.php> から別にインストールします。pmemd、sander、OpenMM については[エンジンと AMBER のビルド](docs/engines.ja.md)を参照してください。
 
 [`examples/`](examples/) には、インストール確認用の系（`1ubq_protein/`、ユビキチン、タンパク質のみ）と、タンパク質–リガンド系のワークフロー（`trypsin_benzamidine/`、GAFF2 + ABCG2 によるリガンド準備）があります。
 

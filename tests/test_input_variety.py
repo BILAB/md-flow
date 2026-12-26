@@ -173,15 +173,9 @@ def test_ligand_in_the_chain_of_the_protein(tmp_path: Path, monkeypatch) -> None
     ("Na+", 1, ("NA", "Na+", "Na+")), ("K+", 1, ("K", "K+", "K+")), ("Li+", 1, ("LI", "LI", "LI")),
     ("Cl-", -1, ("CL", "Cl-", "Cl-")), ("Br-", -1, ("BR", "BR", "BR")), ("BR", -1, ("BR", "BR", "BR")),
     ("I-", -1, ("IOD", "IOD", "I"))])
-def test_salt_gets_the_names_of_its_leap_unit(tmp_path: Path, name, sign, expected) -> None:
-    from mdflow.topology import _normalize_ions_and_water, salt_ion
-    ion = salt_ion(name, sign)
-    assert ion == expected
-    path = tmp_path / "ions.pdb"
-    path.write_text(_line(1, ion[0], ion[0], " ", 1))           # as genion writes it
-    _normalize_ions_and_water(path, (ion,))
-    line = path.read_text()
-    assert (line[17:20].strip(), line[12:16].strip()) == expected[1:]
+def test_salt_gets_the_names_of_its_leap_unit(name, sign, expected) -> None:
+    from mdflow.topology import salt_ion
+    assert salt_ion(name, sign) == expected
 
 
 @pytest.mark.parametrize("name, sign", [("Mg2+", 1), ("MG", 1), ("Cl-", 1), ("Na+", -1), ("SO4", -1)])
@@ -189,20 +183,6 @@ def test_other_salt_is_refused_before_anything_is_built(name, sign) -> None:
     from mdflow.topology import salt_ion
     with pytest.raises(ValueError, match="input.parm7"):
         salt_ion(name, sign)
-
-
-def test_box_too_small_for_one_ion_pair_is_accepted(tmp_path: Path, monkeypatch) -> None:
-    from mdflow import topology
-    from mdflow.analysis import load_topology
-    parm = _parm(tmp_path / "s.parm7", ["ALA", "WAT"])
-    top = load_topology(parm)
-    top.box = [30, 30, 30, 90, 90, 90]                          # 0.0001 M: 0.002 pairs; 0.15 M: 2.4
-    monkeypatch.setattr("parmed.load_file", lambda *a, **k: top)
-    cfg = _config(tmp_path, "input: {pdb: in.pdb}\nsolvent: {ion_concentration: 0.0001}\n")
-    assert topology._check_final_topology(parm, parm, cfg)["Na+"] == 0
-    cfg["solvent"]["ion_concentration"] = 0.15
-    with pytest.raises(RuntimeError, match=r"ion_concentration.*requires 2 added Na\+/Cl- pairs"):
-        topology._check_final_topology(parm, parm, cfg)
 
 
 def test_disulfide_is_found_again_after_water_moved(tmp_path: Path) -> None:

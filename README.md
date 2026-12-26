@@ -33,7 +33,7 @@ mdflow status -c mysys/system.yaml
 
 | stage | directory | what it does | default length |
 |---|---|---|---|
-| `prepare` | `a_top/` | solvates and neutralizes the complex (tleap, `gmx genion`) once for all replicas | |
+| `prepare` | `a_top/` | solvates and neutralizes the complex (tleap) once for all replicas | |
 | `minimize` | `b_min/` | two-stage minimization | |
 | `equilibrate` | `c_eq/` | NVT heating to 300 K, NPT with positional restraints stepped down, then the equilibration gate | 1 ns |
 | `rest_pr` | `d_rest_pr/` | MD with the configured restraints at full strength | 50 ns |
@@ -60,14 +60,14 @@ All documentation pages are listed in [docs/index.md](docs/index.md).
 ```bash
 git clone https://github.com/BILAB/mdflow
 cd mdflow
-conda env create -n mdflow -f conda-env.yml   # AmberTools + GROMACS from conda-forge
+conda env create -n mdflow -f conda-env.yml   # AmberTools from conda-forge
 conda activate mdflow
 pip install -e '.[report]'  # plotting and HTML/Markdown reports; MCP is optional
 ```
 
 `conda-env.yml` installs AmberTools (tleap, antechamber, cpptraj, sander,
-MMPBSA.py) and GROMACS (`gmx`, used by `prepare` to place ions). pmemd, the
-default MD engine, is installed separately from <https://ambermd.org/GetAmber.php>;
+MMPBSA.py). pmemd, the default MD engine, is installed separately from
+<https://ambermd.org/GetAmber.php>;
 [Engines and AMBER builds](docs/engines.md) describes pmemd, sander and OpenMM.
 
 The [`examples/`](examples/) directory holds an install-verification system

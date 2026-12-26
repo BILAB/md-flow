@@ -407,6 +407,9 @@ def load_config(path: str | Path) -> Dict[str, Any]:
     cfg["restraints"]["distance"] = [resolve_window(r, f"{path}: restraints.distance[{i}]")
                                      for i, r in enumerate(cfg["restraints"]["distance"] or [])]
     _pair_mmpbsa_settings(cfg, user_cfg, path)
+    if "gromacs_bin" in (user_cfg.get("hpc") or {}):
+        print("[mdflow] Warning: hpc.gromacs_bin has no effect: mdflow no longer uses GROMACS. Remove it.",
+              file=sys.stderr)
     eq, own = cfg["md"]["equilibrate"], (user_cfg.get("md") or {}).get("equilibrate") or {}
     weights = list(eq["restraint_weights"])
     if own.get("npt_steps") is None and len(weights) == len(eq["npt_steps"]):

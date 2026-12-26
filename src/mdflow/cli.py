@@ -97,7 +97,7 @@ def init(name: str, with_cofactor: bool, workdir: Optional[str]) -> None:
 
 
 _STAGE_HELP = {
-    "prepare": "Run a_top: tleap + gmx genion -> complex.{parm7,rst7,pdb}. With input.parm7: "
+    "prepare": "Run a_top: solvate with tleap and add salt -> complex.{parm7,rst7,pdb}. With input.parm7: "
                "check the given system and copy it.",
     "minimize": "Run b_min.",
     "equilibrate": "Run c_eq.",

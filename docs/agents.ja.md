@@ -38,7 +38,7 @@ agy plugin validate --strict "$plugin_dir"
 | ファイル | 内容 |
 | --- | --- |
 | `SKILL.md` | 対象範囲、科学的な選択、実行、結果の解釈 |
-| `prepare_system.md` | a_top：tleap + gmx、入力要件、別のツールで構築した系 |
+| `prepare_system.md` | a_top：tleap と塩、入力要件、別のツールで構築した系 |
 | `forcefield_setup.md` | デフォルトの GAFF2 + ABCG2／オプションの RESP と AM1-BCC／HF–ESP バックエンドの要件／コミュニティの準備用データベース |
 | `run_md.md` | b_min〜f_pr、rest_pr / pre_pr、レプリカ、再開、GPU の事前確認、検証 |
 | `engines.md` | pmemd、sander、OpenMM、cuPotential：各エンジンの実行対象、入力の対応、相違点、要件 |

@@ -33,13 +33,18 @@ DEFAULT_SOLVENT_RESNAMES = (
 )
 
 # `solvent.ion_pos` / `ion_neg`, without the sign and in upper case (also the name
-# genion gets): charge, and the residue and atom name of the LEaP unit
+# in the messages): charge, and the residue and atom name of the LEaP unit
 SALT_IONS = {
     "NA": (1, "Na+", "Na+"), "K": (1, "K+", "K+"), "LI": (1, "LI", "LI"),
     "RB": (1, "RB", "RB"), "CS": (1, "CS", "CS"),
     "CL": (-1, "Cl-", "Cl-"), "BR": (-1, "BR", "BR"), "F": (-1, "F", "F"),
     "IOD": (-1, "IOD", "I"),
 }
+
+# mol/L of water at 25 C: 997.05 g/L over 18.0153 g/mol
+WATER_MOLARITY = 55.34
+# least distance of an added ion from the solute and from other ions, as in GROMACS genion
+ION_SEPARATION_A = 6.0
 
 # --- replicas -------------------------------------------------------------------
 # Independent minimize/equilibrate/.../production runs from one topology, in
